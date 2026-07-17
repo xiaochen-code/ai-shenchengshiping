@@ -33,7 +33,7 @@ video-director = "video_director.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-video_director = ["templates/*.html", "static/*.css", "schema.sql"]
+video_director = ["templates/*.html", "static/*.css", "static/*.js", "schema.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

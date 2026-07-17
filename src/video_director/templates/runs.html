@@ -1,6 +1,73 @@
 {% extends "base.html" %}
+{% block title %}生成任务 · AI Video Studio{% endblock %}
 {% block content %}
-<h1>任务</h1>
-{% for run in runs %}<p><a href="/runs/{{ run.id }}">{{ run.id }} · {{ run.current_stage }} · {{ run.status }}</a></p>
-{% else %}<p>暂无任务</p>{% endfor %}
+{% set completed_count = (runs | selectattr('status', 'equalto', 'completed') | list | length) + (runs | selectattr('status', 'equalto', 'completed_with_warnings') | list | length) %}
+{% set running_count = (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
+{% set failed_count = (runs | selectattr('status', 'equalto', 'failed') | list | length) + (runs | selectattr('status', 'equalto', 'submission_unknown') | list | length) %}
+<header class="page-heading">
+  <div>
+    <span class="eyebrow">GENERATION QUEUE</span>
+    <h1>生成任务</h1>
+    <p>查看每条视频的实时阶段、完成进度与媒体检查结果。</p>
+  </div>
+  <a class="button button-primary" href="/runs/new">
+    <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>
+    新建任务
+  </a>
+</header>
+
+<section class="stats-grid" aria-label="任务概览">
+  <article class="stat-card">
+    <span class="stat-icon violet"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span>
+    <div><strong>{{ runs | length }}</strong><span>全部任务</span></div>
+  </article>
+  <article class="stat-card">
+    <span class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8"/></svg></span>
+    <div><strong>{{ running_count }}</strong><span>正在生成</span></div>
+  </article>
+  <article class="stat-card">
+    <span class="stat-icon green"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+    <div><strong>{{ completed_count }}</strong><span>已完成</span></div>
+  </article>
+  <article class="stat-card">
+    <span class="stat-icon red"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></span>
+    <div><strong>{{ failed_count }}</strong><span>需要处理</span></div>
+  </article>
+</section>
+
+<section class="panel table-panel">
+  <div class="panel-heading">
+    <div>
+      <span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 12h14M5 19h14"/></svg></span>
+      <div><h2>最近任务</h2><p>任务状态由本地 Worker 自动更新。</p></div>
+    </div>
+    <span class="live-indicator"><span class="status-dot"></span>实时运行</span>
+  </div>
+  {% if runs %}
+  <div class="table-scroll">
+    <table class="run-table">
+      <thead><tr><th>任务</th><th>状态</th><th>当前阶段</th><th>进度</th><th>创建时间</th><th></th></tr></thead>
+      <tbody>
+      {% for run in runs %}
+        <tr>
+          <td><a class="run-id" href="/runs/{{ run.id }}"><span class="run-thumb"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span><strong>视频任务</strong><code>{{ run.id[:8] }}</code></span></a></td>
+          <td><span class="status-badge status-{{ run.status }}">{{ status_labels.get(run.status, run.status) }}</span></td>
+          <td><span class="stage-name">{{ stage_labels.get(run.current_stage, run.current_stage) }}</span></td>
+          <td><div class="progress-cell"><div class="progress-track"><span style="width: {{ run.progress }}%"></span></div><small>{{ run.progress }}%</small></div></td>
+          <td><time>{{ run.created_at[:16] | replace('T', ' ') }}</time></td>
+          <td><a class="icon-button" href="/runs/{{ run.id }}" aria-label="查看任务"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state table-empty">
+    <span class="empty-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span>
+    <h3>任务列表还是空的</h3>
+    <p>选择一个已确认产品，创建你的第一条 15 秒产品视频。</p>
+    <a class="button button-primary" href="/runs/new">创建第一个任务</a>
+  </div>
+  {% endif %}
+</section>
 {% endblock %}

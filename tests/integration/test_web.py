@@ -136,3 +136,27 @@ def test_confirmed_product_can_create_fixed_15_second_run(app_services) -> None:
     assert response.status_code == 303
     run = app_services.runs.get(response.headers["location"].rsplit("/", 1)[-1])
     assert run["current_stage"] == "prepare_input"
+
+
+def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id,
+        app_services.products.snapshot(product_id),
+        "",
+    )
+
+    products = client.get("/products")
+    runs = client.get("/runs")
+    detail = client.get(f"/runs/{run_id}")
+    thumbnail = client.get(f"/products/{product_id}/thumbnail")
+
+    assert products.status_code == 200
+    assert "产品资产库" in products.text
+    assert runs.status_code == 200
+    assert "生成任务" in runs.text
+    assert detail.status_code == 200
+    assert detail.text.count('class="stage-item') == 10
+    assert thumbnail.status_code == 200
+    assert thumbnail.headers["content-type"] == "image/png"

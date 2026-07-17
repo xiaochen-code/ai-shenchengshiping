@@ -196,6 +196,14 @@ class RunRepository:
             rows = connection.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
         return [dict(row) for row in rows]
 
+    def list_stages(self, run_id: str) -> list[dict[str, object]]:
+        with self.db.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM stages WHERE run_id=? ORDER BY rowid",
+                (run_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def claim_next(self, owner: str, lease_seconds: int):
         claimed_at = datetime.now(UTC)
         with self.db.transaction() as connection:

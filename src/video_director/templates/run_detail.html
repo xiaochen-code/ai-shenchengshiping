@@ -1,15 +1,94 @@
 {% extends "base.html" %}
+{% block title %}任务 {{ run.id[:8] }} · AI Video Studio{% endblock %}
 {% block head %}{% if run.status in ['queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
-<h1>任务 {{ run.id }}</h1>
-<p id="status">{{ run.status }} · {{ run.current_stage }}</p>
-{% if run.status in ['completed', 'completed_with_warnings'] %}
-  <video controls src="/runs/{{ run.id }}/video"></video>
-  <p><a href="/runs/{{ run.id }}/video" download>下载视频</a></p>
-{% endif %}
+<header class="page-heading task-heading">
+  <div>
+    <a class="back-link" href="/runs"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>返回任务列表</a>
+    <span class="eyebrow">TASK {{ run.id[:8] }}</span>
+    <h1>视频生成详情</h1>
+    <p>创建于 {{ run.created_at[:16] | replace('T', ' ') }} · 页面在生成期间每 3 秒自动更新</p>
+  </div>
+  <span class="status-badge status-{{ run.status }} status-large">{{ status_labels.get(run.status, run.status) }}</span>
+</header>
+
+<section class="task-overview panel">
+  <div class="progress-ring" style="--progress: {{ progress * 3.6 }}deg"><span><strong>{{ progress }}%</strong><small>完成</small></span></div>
+  <div class="overview-copy">
+    <span>当前阶段</span>
+    <h2>{{ stage_labels.get(run.current_stage, run.current_stage) }}</h2>
+    <div class="progress-track large"><span style="width: {{ progress }}%"></span></div>
+  </div>
+  <dl class="task-meta">
+    <div><dt>外部任务号</dt><dd>{{ run.external_task_id or '等待提交' }}</dd></div>
+    <div><dt>工作流</dt><dd>10 个自动阶段</dd></div>
+    <div><dt>输出规格</dt><dd>15 秒 · 9:16</dd></div>
+  </dl>
+</section>
+
 {% if run.status == 'failed' %}
-  <p>{{ run.error_code }} · {{ run.error_message }}</p>
-  <form method="post" action="/runs/{{ run.id }}/retry"><button>重试</button></form>
+<section class="alert alert-error">
+  <svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>
+  <div><strong>任务执行失败</strong><p>{{ run.error_code }}{% if run.error_message %} · {{ run.error_message }}{% endif %}</p></div>
+  <form method="post" action="/runs/{{ run.id }}/retry"><button class="button button-danger" type="submit">安全重试</button></form>
+</section>
+{% elif run.status == 'submission_unknown' %}
+<section class="alert alert-warning">
+  <svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><path d="M12 3 2.5 20h19L12 3Z"/></svg>
+  <div><strong>Seedance 提交结果未知</strong><p>系统已停止自动重提，避免创建第二个任务并重复扣费。请先在服务商后台核对。</p></div>
+</section>
 {% endif %}
-{% if validation %}<h2>媒体检查</h2><pre>{{ validation }}</pre>{% endif %}
+
+<div class="task-grid">
+  <section class="panel timeline-panel">
+    <div class="panel-heading">
+      <div>
+        <span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M6 5h12M6 12h12M6 19h12"/><circle cx="4" cy="5" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="19" r="1"/></svg></span>
+        <div><h2>生成工作流</h2><p>每个阶段的状态和重试次数。</p></div>
+      </div>
+    </div>
+    <ol class="stage-timeline">
+      {% for stage in stages %}
+      <li class="stage-item stage-{{ stage.status }}">
+        <span class="stage-marker">
+          {% if stage.status == 'succeeded' %}<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>{% elif stage.status == 'running' %}<span class="spinner"></span>{% else %}{{ loop.index }}{% endif %}
+        </span>
+        <div class="stage-copy">
+          <div><strong>{{ stage_labels.get(stage.stage_name, stage.stage_name) }}</strong><span class="stage-state">{% if stage.status == 'succeeded' %}已完成{% elif stage.status == 'running' %}执行中{% elif stage.status == 'pending' %}等待执行{% elif stage.status == 'failed' %}失败{% else %}未开始{% endif %}</span></div>
+          <small>尝试 {{ stage.attempt_count }} 次{% if stage.error_message %} · {{ stage.error_message }}{% endif %}</small>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <aside class="result-column">
+    {% if run.status in ['completed', 'completed_with_warnings'] %}
+    <section class="panel result-card">
+      <div class="panel-heading">
+        <div><span class="panel-icon success"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span><div><h2>最终成片</h2><p>视频已完成并保存到本机。</p></div></div>
+      </div>
+      <div class="video-frame"><video controls preload="metadata" src="/runs/{{ run.id }}/video"></video></div>
+      <a class="button button-primary button-full" href="/runs/{{ run.id }}/video" download>
+        <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
+        下载 MP4 成片
+      </a>
+    </section>
+    {% else %}
+    <section class="waiting-card">
+      <span class="waiting-orbit"><svg viewBox="0 0 24 24"><path d="m10 8 6 4-6 4V8Z"/><circle cx="12" cy="12" r="9"/></svg></span>
+      <h2>成片生成中</h2>
+      <p>完成全部阶段后，视频预览和下载按钮会出现在这里。</p>
+      <div class="waiting-bars"><span></span><span></span><span></span></div>
+    </section>
+    {% endif %}
+
+    {% if validation %}
+    <section class="panel validation-card">
+      <div class="panel-heading"><div><span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="m8 12 2 2 5-5"/></svg></span><div><h2>媒体检查</h2><p>FFprobe 自动验收结果</p></div></div></div>
+      <pre>{{ validation }}</pre>
+    </section>
+    {% endif %}
+  </aside>
+</div>
 {% endblock %}

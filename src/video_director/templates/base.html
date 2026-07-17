@@ -3,16 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Video Director</title>
+  <meta name="theme-color" content="#111827">
+  <title>{% block title %}AI Video Studio{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
   {% block head %}{% endblock %}
 </head>
 <body>
-  <nav aria-label="主导航">
-    <a href="/products">产品</a>
-    <a href="/runs/new">开始生成</a>
-    <a href="/runs">任务</a>
-  </nav>
-  <main>{% block content %}{% endblock %}</main>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/products" aria-label="AI Video Studio 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M8 7.5 16.5 12 8 16.5v-9Z"/></svg>
+        </span>
+        <span><strong>Video Studio</strong><small>AI Creative Lab</small></span>
+      </a>
+
+      <div class="sidebar-label">创作工作台</div>
+      <nav class="sidebar-nav" aria-label="主导航">
+        <a class="nav-item{% if request.url.path.startswith('/products') %} active{% endif %}" href="/products">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>
+          <span>产品资产</span>
+        </a>
+        <a class="nav-item{% if request.url.path == '/runs/new' %} active{% endif %}" href="/runs/new">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/></svg>
+          <span>创建视频</span>
+        </a>
+        <a class="nav-item{% if request.url.path.startswith('/runs') and request.url.path != '/runs/new' %} active{% endif %}" href="/runs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+          <span>生成任务</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="system-card">
+        <div class="system-state"><span class="status-dot"></span>本地服务运行中</div>
+        <small>Web + Worker 已连接</small>
+        <code>127.0.0.1:8765</code>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div>
+          <span class="topbar-kicker">AI VIDEO WORKSPACE</span>
+          <p>本地产品视频自动化中心</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="secure-chip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/></svg>
+            密钥仅存本机
+          </span>
+          <span class="avatar" aria-label="本地用户">LC</span>
+        </div>
+      </header>
+      <main id="main-content" class="page-content">{% block content %}{% endblock %}</main>
+    </div>
+  </div>
+  <script src="/static/app.js" defer></script>
 </body>
 </html>

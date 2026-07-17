@@ -17,6 +17,7 @@ from video_director.models import ProductAnalysis
 from video_director.providers.openai_provider import OpenAIProvider
 from video_director.providers.seedance import SeedanceProvider
 from video_director.repos import (
+    STAGES,
     ApiAttemptRepository,
     ArtifactRepository,
     ProductRepository,
@@ -29,6 +30,28 @@ from video_director.workflow import StageHandlers, Worker
 ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=ROOT / "templates")
 router = APIRouter()
+
+STAGE_LABELS = {
+    "prepare_input": "固化产品输入",
+    "generate_creative_plan": "生成创意方案",
+    "compile_board_prompt": "编译画板提示词",
+    "generate_board": "生成视觉画板",
+    "generate_storyboard": "生成连续分镜",
+    "compile_seedance_prompt": "编译视频提示词",
+    "submit_seedance": "提交 Seedance",
+    "poll_seedance": "等待视频生成",
+    "download_video": "下载成片",
+    "validate_media": "媒体质量检查",
+}
+
+STATUS_LABELS = {
+    "queued": "等待执行",
+    "running": "生成中",
+    "completed": "已完成",
+    "completed_with_warnings": "完成但有提醒",
+    "failed": "执行失败",
+    "submission_unknown": "提交状态未知",
+}
 
 
 @dataclass
@@ -119,6 +142,18 @@ def products_page(request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/products/{product_id}/thumbnail")
+def product_thumbnail(request: Request, product_id: str) -> FileResponse:
+    services: Services = request.app.state.services
+    try:
+        images = services.products.image_paths(product_id)
+    except ValueError as error:
+        raise HTTPException(404, "产品不存在") from error
+    if not images:
+        raise HTTPException(404, "产品图片不存在")
+    return FileResponse(images[0])
+
+
 @router.post("/products")
 async def create_product(
     request: Request,
@@ -177,12 +212,15 @@ def confirm_product(
 
 
 @router.get("/runs/new", response_class=HTMLResponse)
-def new_run_page(request: Request) -> HTMLResponse:
+def new_run_page(request: Request, product_id: str | None = None) -> HTMLResponse:
     services: Services = request.app.state.services
     return templates.TemplateResponse(
         request,
         "run_new.html",
-        {"products": services.products.list_confirmed()},
+        {
+            "products": services.products.list_confirmed(),
+            "selected_product_id": product_id,
+        },
     )
 
 
@@ -204,10 +242,19 @@ def create_run(
 @router.get("/runs", response_class=HTMLResponse)
 def runs_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
+    runs = services.runs.list_recent()
+    for run in runs:
+        stages = services.runs.list_stages(str(run["id"]))
+        succeeded = sum(stage["status"] == "succeeded" for stage in stages)
+        run["progress"] = round(succeeded / len(STAGES) * 100)
     return templates.TemplateResponse(
         request,
         "runs.html",
-        {"runs": services.runs.list_recent()},
+        {
+            "runs": runs,
+            "stage_labels": STAGE_LABELS,
+            "status_labels": STATUS_LABELS,
+        },
     )
 
 
@@ -218,6 +265,9 @@ def run_page(request: Request, run_id: str) -> HTMLResponse:
         run = services.runs.get(run_id)
     except ValueError as error:
         raise HTTPException(404, "任务不存在") from error
+    stages = services.runs.list_stages(run_id)
+    succeeded = sum(stage["status"] == "succeeded" for stage in stages)
+    progress = round(succeeded / len(STAGES) * 100)
     validation = services.artifacts.latest(run_id, "validation-report.json")
     validation_text = None
     if validation:
@@ -227,7 +277,14 @@ def run_page(request: Request, run_id: str) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
         "run_detail.html",
-        {"run": run, "validation": validation_text},
+        {
+            "run": run,
+            "stages": stages,
+            "progress": progress,
+            "validation": validation_text,
+            "stage_labels": STAGE_LABELS,
+            "status_labels": STATUS_LABELS,
+        },
     )
 
 

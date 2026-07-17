@@ -1,11 +1,72 @@
 {% extends "base.html" %}
+{% block title %}创建视频 · AI Video Studio{% endblock %}
 {% block content %}
-<h1>生成 15 秒视频</h1>
-{% if products %}
-<form method="post" action="/runs/new">
-  <label>已确认产品<select name="product_id" required>{% for product in products %}<option value="{{ product.id }}">{{ product.name }}</option>{% endfor %}</select></label>
-  <label>创意偏好（可选）<textarea name="creative_request"></textarea></label>
-  <button>开始生成</button>
-</form>
-{% else %}<p>请先在<a href="/products">产品页</a>确认至少一个产品。</p>{% endif %}
+<header class="page-heading">
+  <div>
+    <span class="eyebrow">NEW GENERATION</span>
+    <h1>创建 15 秒产品视频</h1>
+    <p>选择已确认产品，其余创意、画板、分镜与成片由工作流自动完成。</p>
+  </div>
+  <a class="button button-ghost" href="/runs">查看所有任务</a>
+</header>
+
+<ol class="creation-steps" aria-label="创建步骤">
+  <li class="done"><span>1</span><div><strong>产品资料</strong><small>已确认资产</small></div></li>
+  <li class="active"><span>2</span><div><strong>创意偏好</strong><small>填写本次要求</small></div></li>
+  <li><span>3</span><div><strong>自动生成</strong><small>10 阶段工作流</small></div></li>
+</ol>
+
+<div class="content-grid">
+  <section class="panel generation-form-card">
+    <div class="panel-heading">
+      <div>
+        <span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg></span>
+        <div><h2>生成配置</h2><p>首版规格已锁定，避免参数冲突。</p></div>
+      </div>
+    </div>
+    {% if products %}
+    <form class="stack-form" method="post" action="/runs/new" data-confirm-paid="创建后将自动调用 GPT、GPT Image 与 Seedance，并产生真实费用。确定开始吗？">
+      <label class="field">
+        <span>选择已确认产品 <em>*</em></span>
+        <select name="product_id" required>
+          {% for product in products %}
+          <option value="{{ product.id }}"{% if selected_product_id == product.id %} selected{% endif %}>{{ product.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span>创意偏好 <small>可选</small></span>
+        <textarea name="creative_request" rows="6" placeholder="例如：生活化、节奏轻快，突出通勤携带场景。不要填写与产品事实冲突的要求。"></textarea>
+      </label>
+      <div class="cost-notice">
+        <svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg>
+        <div><strong>本次操作会产生 API 费用</strong><span>系统会在提交前再次弹窗确认，且每个任务最多创建一个 Seedance 外部任务。</span></div>
+      </div>
+      <button class="button button-primary button-large" type="submit">
+        <svg viewBox="0 0 24 24"><path d="m10 8 6 4-6 4V8Z"/><circle cx="12" cy="12" r="9"/></svg>
+        开始自动生成
+      </button>
+    </form>
+    {% else %}
+    <div class="empty-state compact-empty">
+      <span class="empty-icon"><svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/></svg></span>
+      <h3>还没有可用产品</h3>
+      <p>请先上传产品、完成 AI 分析并人工确认资料。</p>
+      <a class="button button-primary" href="/products">前往产品资产库</a>
+    </div>
+    {% endif %}
+  </section>
+
+  <aside class="spec-card">
+    <span class="spec-kicker">FIXED OUTPUT</span>
+    <h2>本次成片规格</h2>
+    <ul class="spec-list">
+      <li><span><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5z"/></svg></span><div><strong>9:16 竖屏</strong><small>1080 × 1920 目标分辨率</small></div></li>
+      <li><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><strong>固定 15 秒</strong><small>连续剧情，一次生成整条视频</small></div></li>
+      <li><span><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><div><strong>真实商业片风格</strong><small>产品第 3 镜首次出现</small></div></li>
+      <li><span><svg viewBox="0 0 24 24"><path d="M4 12h3l3-4v8l4-5 3 1h3"/></svg></span><div><strong>马来语对白与音频</strong><small>马来西亚场景，无字幕与水印</small></div></li>
+    </ul>
+    <div class="spec-footer"><span class="status-dot"></span>受保护规则将在提示词末尾自动追加</div>
+  </aside>
+</div>
 {% endblock %}
