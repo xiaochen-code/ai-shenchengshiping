@@ -1,0 +1,261 @@
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from PIL import Image, UnidentifiedImageError
+
+from video_director.config import Settings
+from video_director.db import Database
+from video_director.media import MediaValidator
+from video_director.models import ProductAnalysis
+from video_director.providers.openai_provider import OpenAIProvider
+from video_director.providers.seedance import SeedanceProvider
+from video_director.repos import (
+    ApiAttemptRepository,
+    ArtifactRepository,
+    ProductRepository,
+    RunRepository,
+)
+from video_director.services import ProductService
+from video_director.storage import ArtifactStore
+from video_director.workflow import StageHandlers, Worker
+
+ROOT = Path(__file__).parent
+templates = Jinja2Templates(directory=ROOT / "templates")
+router = APIRouter()
+
+
+@dataclass
+class Services:
+    """The web layer's explicit dependencies, kept injectable for offline tests."""
+
+    settings: Settings
+    db: Database
+    store: ArtifactStore
+    products: ProductRepository
+    runs: RunRepository
+    artifacts: ArtifactRepository
+    attempts: ApiAttemptRepository
+    product_service: ProductService
+    worker: Worker
+
+
+def build_services(
+    settings: Settings,
+    openai_provider: object | None = None,
+    seedance_provider: object | None = None,
+) -> Services:
+    """Build the local application graph without making provider requests."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    db = Database(settings.data_dir / "app.db")
+    db.migrate()
+    store = ArtifactStore(settings.data_dir)
+    products = ProductRepository(db, settings.data_dir)
+    runs = RunRepository(db)
+    artifacts = ArtifactRepository(db)
+    attempts = ApiAttemptRepository(db)
+    openai = openai_provider or OpenAIProvider(settings)
+    seedance = seedance_provider or SeedanceProvider(settings)
+    handlers = StageHandlers(
+        runs,
+        products,
+        artifacts,
+        attempts,
+        store,
+        openai,
+        seedance,
+        MediaValidator(),
+    )
+    return Services(
+        settings=settings,
+        db=db,
+        store=store,
+        products=products,
+        runs=runs,
+        artifacts=artifacts,
+        attempts=attempts,
+        product_service=ProductService(products, openai),
+        worker=Worker(runs, handlers.mapping(), store),
+    )
+
+
+def decode_image(payload: bytes) -> tuple[str, int, int, str]:
+    """Validate image bytes independently of the browser-provided content type."""
+    if len(payload) > 30 * 1024 * 1024:
+        raise HTTPException(422, "单张图片不能超过 30 MB")
+    try:
+        with Image.open(BytesIO(payload)) as image:
+            image.verify()
+        with Image.open(BytesIO(payload)) as image:
+            image_format = image.format or ""
+            mime = Image.MIME.get(image_format)
+            width, height = image.size
+    except (UnidentifiedImageError, OSError) as error:
+        raise HTTPException(422, "图片无法解码") from error
+    if mime not in {"image/png", "image/jpeg", "image/webp"}:
+        raise HTTPException(422, "只支持 PNG、JPEG 和 WebP 图片")
+    suffix = ".jpg" if image_format == "JPEG" else f".{image_format.lower()}"
+    return mime, width, height, suffix
+
+
+@router.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    return RedirectResponse("/products", status_code=303)
+
+
+@router.get("/products", response_class=HTMLResponse)
+def products_page(request: Request) -> HTMLResponse:
+    services: Services = request.app.state.services
+    return templates.TemplateResponse(
+        request,
+        "products.html",
+        {"products": services.products.list_all()},
+    )
+
+
+@router.post("/products")
+async def create_product(
+    request: Request,
+    name: Annotated[str, Form()],
+    user_notes: Annotated[str, Form()] = "",
+    images: Annotated[list[UploadFile], File()] = [],
+) -> RedirectResponse:
+    if not name.strip() or not images:
+        raise HTTPException(422, "产品名称和图片必填")
+
+    decoded: list[tuple[bytes, str, int, int, str]] = []
+    for upload in images:
+        payload = await upload.read()
+        decoded.append((payload, *decode_image(payload)))
+
+    services: Services = request.app.state.services
+    product_id = services.products.create(name.strip(), user_notes)
+    for index, (payload, mime, width, height, suffix) in enumerate(decoded):
+        relative = Path("products") / product_id / f"{uuid4()}{suffix}"
+        stored = services.store.atomic_write(relative, payload)
+        services.products.add_image(
+            product_id,
+            relative,
+            mime,
+            width,
+            height,
+            stored.size_bytes,
+            stored.sha256,
+            index,
+        )
+    return RedirectResponse("/products", status_code=303)
+
+
+@router.post("/products/{product_id}/analyze")
+def analyze_product(request: Request, product_id: str) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        services.product_service.analyze(product_id, services.products.image_paths(product_id))
+    except ValueError as error:
+        raise HTTPException(404, "产品不存在") from error
+    return RedirectResponse("/products", status_code=303)
+
+
+@router.post("/products/{product_id}/confirm")
+def confirm_product(
+    request: Request,
+    product_id: str,
+    analysis_json: Annotated[str, Form()],
+) -> RedirectResponse:
+    try:
+        analysis = ProductAnalysis.model_validate_json(analysis_json)
+        request.app.state.services.products.confirm(product_id, analysis)
+    except ValueError as error:
+        raise HTTPException(422, "产品分析 JSON 无效") from error
+    return RedirectResponse("/products", status_code=303)
+
+
+@router.get("/runs/new", response_class=HTMLResponse)
+def new_run_page(request: Request) -> HTMLResponse:
+    services: Services = request.app.state.services
+    return templates.TemplateResponse(
+        request,
+        "run_new.html",
+        {"products": services.products.list_confirmed()},
+    )
+
+
+@router.post("/runs/new")
+def create_run(
+    request: Request,
+    product_id: Annotated[str, Form()],
+    creative_request: Annotated[str, Form()] = "",
+) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        snapshot = services.products.snapshot(product_id)
+    except ValueError as error:
+        raise HTTPException(422, "产品尚未确认") from error
+    run_id = services.runs.create(product_id, snapshot, creative_request)
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.get("/runs", response_class=HTMLResponse)
+def runs_page(request: Request) -> HTMLResponse:
+    services: Services = request.app.state.services
+    return templates.TemplateResponse(
+        request,
+        "runs.html",
+        {"runs": services.runs.list_recent()},
+    )
+
+
+@router.get("/runs/{run_id}", response_class=HTMLResponse)
+def run_page(request: Request, run_id: str) -> HTMLResponse:
+    services: Services = request.app.state.services
+    try:
+        run = services.runs.get(run_id)
+    except ValueError as error:
+        raise HTTPException(404, "任务不存在") from error
+    validation = services.artifacts.latest(run_id, "validation-report.json")
+    validation_text = None
+    if validation:
+        validation_text = services.store.resolve(Path(str(validation["relative_path"]))).read_text(
+            encoding="utf-8"
+        )
+    return templates.TemplateResponse(
+        request,
+        "run_detail.html",
+        {"run": run, "validation": validation_text},
+    )
+
+
+@router.get("/runs/{run_id}/video")
+def run_video(request: Request, run_id: str) -> FileResponse:
+    services: Services = request.app.state.services
+    row = services.artifacts.latest(run_id, "final.mp4")
+    if row is None:
+        raise HTTPException(404, "视频尚未生成")
+    return FileResponse(
+        services.store.resolve(Path(str(row["relative_path"]))),
+        media_type="video/mp4",
+        filename=f"{run_id}.mp4",
+    )
+
+
+@router.post("/runs/{run_id}/retry")
+def retry_run(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.manual_retry(run_id)
+    except ValueError as error:
+        raise HTTPException(409, "该任务不能安全重试") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+def create_app(services: Services) -> FastAPI:
+    app = FastAPI(title="AI Video Director")
+    app.state.services = services
+    app.include_router(router)
+    app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+    return app

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block head %}{% if run.status in ['queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+<h1>任务 {{ run.id }}</h1>
+<p id="status">{{ run.status }} · {{ run.current_stage }}</p>
+{% if run.status in ['completed', 'completed_with_warnings'] %}
+  <video controls src="/runs/{{ run.id }}/video"></video>
+  <p><a href="/runs/{{ run.id }}/video" download>下载视频</a></p>
+{% endif %}
+{% if run.status == 'failed' %}
+  <p>{{ run.error_code }} · {{ run.error_message }}</p>
+  <form method="post" action="/runs/{{ run.id }}/retry"><button>重试</button></form>
+{% endif %}
+{% if validation %}<h2>媒体检查</h2><pre>{{ validation }}</pre>{% endif %}
+{% endblock %}

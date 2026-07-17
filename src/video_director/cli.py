@@ -1,0 +1,57 @@
+import argparse
+import shutil
+from pathlib import Path
+
+import uvicorn
+
+from video_director.config import Settings
+from video_director.db import Database
+from video_director.web import build_services, create_app
+
+
+def parser() -> argparse.ArgumentParser:
+    value = argparse.ArgumentParser(prog="video-director")
+    value.add_argument("command", choices=("migrate", "worker", "web", "doctor"))
+    return value
+
+
+def doctor(settings: Settings) -> dict[str, object]:
+    """Return safe local diagnostics without exposing secret configuration."""
+    env = Path(".env")
+    env_secure = not env.exists() or env.stat().st_mode & 0o077 == 0
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    database = Database(settings.data_dir / "app.db")
+    database.migrate()
+    with database.connect() as connection:
+        database_ok = connection.execute("SELECT 1").fetchone()[0] == 1
+    return {
+        **settings.public_summary(),
+        "database": database_ok,
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffprobe": shutil.which("ffprobe") is not None,
+        "env_permissions_secure": env_secure,
+        "disk_free_bytes": shutil.disk_usage(settings.data_dir).free,
+    }
+
+
+def main() -> None:
+    command = parser().parse_args().command
+    settings = Settings.load()
+    if command == "migrate":
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        Database(settings.data_dir / "app.db").migrate()
+        return
+    if command == "doctor":
+        for key, value in doctor(settings).items():
+            print(f"{key}: {value}")
+        return
+
+    services = build_services(settings)
+    if command == "worker":
+        services.worker.run_forever()
+        return
+    uvicorn.run(create_app(services), host="127.0.0.1", port=8765)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>任务</h1>
+{% for run in runs %}<p><a href="/runs/{{ run.id }}">{{ run.id }} · {{ run.current_stage }} · {{ run.status }}</a></p>
+{% else %}<p>暂无任务</p>{% endfor %}
+{% endblock %}

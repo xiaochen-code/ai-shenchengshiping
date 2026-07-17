@@ -1,0 +1,59 @@
+# 本地 AI 产品视频生成器
+
+这是一个只监听 `127.0.0.1` 的本地工具。上传并确认产品资料后，它会按固定流程生成一条 15 秒、9:16、马来西亚场景、自然马来语对白、无字幕的产品视频。
+
+## 安装
+
+需要 macOS、Python 3.12、FFmpeg/FFprobe。首次运行：
+
+```bash
+./scripts/setup.command
+cp .env.example .env
+chmod 600 .env
+```
+
+在 `.env` 中填写 `OPENAI_API_KEY` 和 `ARK_API_KEY`。密钥不会写入数据库、页面或产物，`.env` 和 `data/` 已被 Git 忽略。
+
+## 启动
+
+```bash
+./scripts/run.command
+```
+
+浏览器会打开 [http://127.0.0.1:8765/products](http://127.0.0.1:8765/products)。启动脚本同时运行网页和 Worker；退出脚本会停止 Worker。重启后，Worker 会从 SQLite 保存的未完成阶段继续。
+
+使用顺序：
+
+1. 在“产品”页上传产品名称、事实备注和参考图片。
+2. 点击“GPT 分析”，人工核对并编辑分析 JSON，再点击“确认资料”。
+3. 在“开始生成”页选择已确认产品并创建任务。
+4. 在任务详情页查看进度，完成后预览或下载视频。
+
+产品外观和事实仍需人工复核。Seedance 的实际分辨率、帧率等是模型输出结果，不是提示词能绝对保证的；系统会在下载后用 FFprobe 检查并显示警告。
+
+## 本地诊断与离线测试
+
+```bash
+.venv/bin/video-director doctor
+.venv/bin/ruff check src tests
+.venv/bin/pytest -q
+```
+
+默认测试全部使用假接口，不会产生真实 GPT、GPT Image 或 Seedance 费用。
+
+## 真实付费冒烟测试
+
+仅在你再次明确决定付费验证后执行：
+
+```bash
+CONFIRM_PAID_SMOKE=YES PAID_SMOKE_PRODUCT_ID=replace-with-confirmed-product-id \
+  .venv/bin/pytest tests/e2e/test_paid_smoke.py -q
+```
+
+这条命令会真实调用 GPT、GPT Image 和 Seedance，并产生费用。`PAID_SMOKE_PRODUCT_ID` 必须是本地数据库中已确认的产品 ID。
+
+## 故障恢复
+
+- 普通临时错误会自动重试，超过上限后可在任务详情页手动重试。
+- Seedance 创建结果不明时会进入 `submission_unknown`，系统不会自动重复提交，避免重复扣费。
+- 数据库和所有产物位于 `DATA_DIR`（默认 `data/`）；备份该目录即可保留本地状态。

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>生成 15 秒视频</h1>
+{% if products %}
+<form method="post" action="/runs/new">
+  <label>已确认产品<select name="product_id" required>{% for product in products %}<option value="{{ product.id }}">{{ product.name }}</option>{% endfor %}</select></label>
+  <label>创意偏好（可选）<textarea name="creative_request"></textarea></label>
+  <button>开始生成</button>
+</form>
+{% else %}<p>请先在<a href="/products">产品页</a>确认至少一个产品。</p>{% endif %}
+{% endblock %}

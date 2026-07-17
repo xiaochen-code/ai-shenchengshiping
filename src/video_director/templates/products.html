@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>产品</h1>
+<form method="post" action="/products" enctype="multipart/form-data">
+  <label>产品名称<input name="name" required></label>
+  <label>产品事实与禁用宣称<textarea name="user_notes"></textarea></label>
+  <label>参考图片<input type="file" name="images" accept="image/png,image/jpeg,image/webp" multiple required></label>
+  <button>新增产品</button>
+</form>
+{% for product in products %}
+<section>
+  <h2>{{ product.name }}</h2>
+  <p>状态：{{ product.analysis_status }}</p>
+  <form method="post" action="/products/{{ product.id }}/analyze"><button>GPT 分析</button></form>
+  <form method="post" action="/products/{{ product.id }}/confirm">
+    <label>产品分析 JSON<textarea name="analysis_json" rows="12" required>{{ product.analysis_json or '' }}</textarea></label>
+    <button>确认资料</button>
+  </form>
+</section>
+{% else %}<p>还没有产品。上传图片后先进行分析和确认。</p>{% endfor %}
+{% endblock %}

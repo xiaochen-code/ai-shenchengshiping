@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Video Director</title>
+  <link rel="stylesheet" href="/static/app.css">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <nav aria-label="主导航">
+    <a href="/products">产品</a>
+    <a href="/runs/new">开始生成</a>
+    <a href="/runs">任务</a>
+  </nav>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>
