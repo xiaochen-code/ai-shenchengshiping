@@ -70,7 +70,7 @@
   <article class="product-card">
     <div class="product-visual">
       <img src="/products/{{ product.id }}/thumbnail" alt="{{ product.name }} 产品图" loading="lazy">
-      <span class="status-badge status-{{ product.analysis_status }}">
+      <span class="status-badge status-{{ product.analysis_status }}" id="product-status-{{ product.id }}">
         {% if product.analysis_status == 'confirmed' %}已确认{% elif product.analysis_status == 'analyzed' %}待确认{% else %}待分析{% endif %}
       </span>
     </div>
@@ -84,11 +84,16 @@
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 
       <div class="card-actions">
-        <form method="post" action="/products/{{ product.id }}/analyze" data-confirm-paid="产品分析会调用 GPT API 并产生少量费用，确定继续吗？">
+        <form class="progress-form" method="post" action="/products/{{ product.id }}/analyze"
+              data-submit-label="正在分析…"
+              data-submit-message="AI 正在读取产品图片并整理资料，请勿重复点击。"
+              data-status-target="product-status-{{ product.id }}"
+              data-running-status="正在分析">
           <button class="button button-secondary" type="submit">
             <svg viewBox="0 0 24 24"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3ZM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/></svg>
-            {{ '重新分析' if product.analysis_json else 'AI 分析' }}
+            {{ '重新分析' if product.analysis_json else 'AI 分析' }} · 预估 ¥{{ '%.2f' | format(cost_by_key.product_analysis) }}
           </button>
+          <span class="submit-status" data-submit-status role="status" aria-live="polite" hidden></span>
         </form>
         {% if product.analysis_status == 'confirmed' %}
         <a class="button button-primary" href="/runs/new?product_id={{ product.id }}">制作视频</a>

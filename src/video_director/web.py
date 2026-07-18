@@ -44,6 +44,19 @@ STAGE_LABELS = {
     "validate_media": "媒体质量检查",
 }
 
+STAGE_COST_LABELS = {
+    "prepare_input": "本地处理",
+    "generate_creative_plan": "GPT 文本/视觉",
+    "compile_board_prompt": "本地处理",
+    "generate_board": "GPT Image",
+    "generate_storyboard": "GPT 文本/视觉",
+    "compile_seedance_prompt": "本地处理",
+    "submit_seedance": "Seedance 15 秒",
+    "poll_seedance": "状态查询",
+    "download_video": "本地下载/升清",
+    "validate_media": "本地验收",
+}
+
 STATUS_LABELS = {
     "queued": "等待执行",
     "running": "生成中",
@@ -67,6 +80,18 @@ class Services:
     attempts: ApiAttemptRepository
     product_service: ProductService
     worker: Worker
+
+
+def cost_context(settings: Settings) -> dict[str, object]:
+    """Keep every budget label sourced from the same validated settings."""
+
+    breakdown = settings.cost_breakdown_cny
+    return {
+        "cost_breakdown": breakdown,
+        "cost_by_key": {str(item["key"]): float(item["cost_cny"]) for item in breakdown},
+        "estimated_cost_cny": settings.estimated_run_cost_cny,
+        "max_cost_cny": settings.max_run_cost_cny,
+    }
 
 
 def build_services(
@@ -94,6 +119,7 @@ def build_services(
         openai,
         seedance,
         MediaValidator(),
+        settings,
     )
     return Services(
         settings=settings,
@@ -104,7 +130,7 @@ def build_services(
         artifacts=artifacts,
         attempts=attempts,
         product_service=ProductService(products, openai),
-        worker=Worker(runs, handlers.mapping(), store),
+        worker=Worker(runs, handlers.mapping(), store, settings.worker_lease_seconds),
     )
 
 
@@ -138,7 +164,10 @@ def products_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
         "products.html",
-        {"products": services.products.list_all()},
+        {
+            "products": services.products.list_all(),
+            **cost_context(services.settings),
+        },
     )
 
 
@@ -191,6 +220,10 @@ async def create_product(
 def analyze_product(request: Request, product_id: str) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
+        services.settings.assert_budget_profile()
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    try:
         services.product_service.analyze(product_id, services.products.image_paths(product_id))
     except ValueError as error:
         raise HTTPException(404, "产品不存在") from error
@@ -220,6 +253,7 @@ def new_run_page(request: Request, product_id: str | None = None) -> HTMLRespons
         {
             "products": services.products.list_confirmed(),
             "selected_product_id": product_id,
+            **cost_context(services.settings),
         },
     )
 
@@ -232,9 +266,10 @@ def create_run(
 ) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
+        services.settings.assert_budget_profile()
         snapshot = services.products.snapshot(product_id)
     except ValueError as error:
-        raise HTTPException(422, "产品尚未确认") from error
+        raise HTTPException(422, str(error)) from error
     run_id = services.runs.create(product_id, snapshot, creative_request)
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
@@ -283,7 +318,10 @@ def run_page(request: Request, run_id: str) -> HTMLResponse:
             "progress": progress,
             "validation": validation_text,
             "stage_labels": STAGE_LABELS,
+            "stage_cost_labels": STAGE_COST_LABELS,
+            "stage_costs": services.settings.stage_costs_cny,
             "status_labels": STATUS_LABELS,
+            **cost_context(services.settings),
         },
     )
 

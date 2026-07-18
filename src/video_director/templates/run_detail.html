@@ -22,8 +22,21 @@
   <dl class="task-meta">
     <div><dt>外部任务号</dt><dd>{{ run.external_task_id or '等待提交' }}</dd></div>
     <div><dt>工作流</dt><dd>10 个自动阶段</dd></div>
-    <div><dt>输出规格</dt><dd>15 秒 · 9:16</dd></div>
+    <div><dt>输出规格</dt><dd>15 秒 · 9:16 · 预算 ≤ ¥{{ '%.2f' | format(max_cost_cny) }}</dd></div>
   </dl>
+</section>
+
+<section class="panel task-cost-panel">
+  <div class="cost-breakdown-heading">
+    <div><span>MVP COST BREAKDOWN</span><h2>全链路费用拆分</h2></div>
+    <div class="cost-total"><small>预算上限 ¥{{ '%.2f' | format(max_cost_cny) }}</small><strong>预估 ¥{{ '%.2f' | format(estimated_cost_cny) }}</strong></div>
+  </div>
+  <ul class="task-cost-grid">
+    {% for item in cost_breakdown %}
+    <li><div><strong>{{ item.label }}</strong><small>{{ item.provider }}</small></div><span>¥{{ '%.2f' | format(item.cost_cny) }}</span></li>
+    {% endfor %}
+  </ul>
+  <p class="cost-disclaimer">预估金额用于新低成本路线的提交前控制，不代表服务商最终账单；旧任务已产生的费用不会回溯重算。</p>
 </section>
 
 {% if run.status == 'failed' %}
@@ -49,12 +62,14 @@
     </div>
     <ol class="stage-timeline">
       {% for stage in stages %}
+      {% set stage_cost = stage_costs.get(stage.stage_name, 0) %}
       <li class="stage-item stage-{{ stage.status }}">
         <span class="stage-marker">
           {% if stage.status == 'succeeded' %}<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>{% elif stage.status == 'running' %}<span class="spinner"></span>{% else %}{{ loop.index }}{% endif %}
         </span>
         <div class="stage-copy">
           <div><strong>{{ stage_labels.get(stage.stage_name, stage.stage_name) }}</strong><span class="stage-state">{% if stage.status == 'succeeded' %}已完成{% elif stage.status == 'running' %}执行中{% elif stage.status == 'pending' %}等待执行{% elif stage.status == 'failed' %}失败{% else %}未开始{% endif %}</span></div>
+          <span class="stage-cost{% if stage_cost > 0 %} stage-cost-paid{% endif %}">{{ stage_cost_labels.get(stage.stage_name, '本地处理') }} · {% if stage_cost > 0 %}预估 ¥{{ '%.2f' | format(stage_cost) }}{% else %}¥0.00{% endif %}</span>
           <small>尝试 {{ stage.attempt_count }} 次{% if stage.error_message %} · {{ stage.error_message }}{% endif %}</small>
         </div>
       </li>

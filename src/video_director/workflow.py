@@ -12,9 +12,12 @@ from urllib.parse import urlparse
 import httpx
 
 from video_director.compiler import compile_board_prompt, compile_seedance_prompt
+from video_director.config import Settings
 from video_director.models import CreativePlan, ProductAnalysis, Storyboard
+from video_director.prompts import CREATIVE_PLAN_INSTRUCTIONS, STORYBOARD_INSTRUCTIONS
 from video_director.providers.errors import (
     DeferredStage,
+    PermanentProviderError,
     SubmissionUnknownError,
     TransientProviderError,
 )
@@ -25,14 +28,21 @@ def retry_delay(attempt: int) -> int | None:
 
 
 class Worker:
-    def __init__(self, runs, handlers: dict[str, Callable[[str], None]], store) -> None:
+    def __init__(
+        self,
+        runs,
+        handlers: dict[str, Callable[[str], None]],
+        store,
+        lease_seconds: int = 1200,
+    ) -> None:
         self.runs = runs
         self.handlers = handlers
         self.store = store
+        self.lease_seconds = lease_seconds
         self.owner = f"{socket.gethostname()}-{uuid.uuid4()}"
 
     def run_once(self) -> bool:
-        claimed = self.runs.claim_next(self.owner, 180)
+        claimed = self.runs.claim_next(self.owner, self.lease_seconds)
         if claimed is None:
             return False
         try:
@@ -74,6 +84,7 @@ class StageHandlers:
         openai,
         seedance,
         media,
+        settings: Settings,
     ) -> None:
         self.runs = runs
         self.products = products
@@ -83,6 +94,19 @@ class StageHandlers:
         self.openai = openai
         self.seedance = seedance
         self.media = media
+        self.settings = settings
+
+    def _assert_budget(self) -> None:
+        self.settings.assert_budget_profile()
+
+    @staticmethod
+    def _select_paths(paths: list[Path], limit: int) -> list[Path]:
+        if len(paths) <= limit:
+            return paths
+        if limit == 1:
+            return [paths[0]]
+        indexes = [round(index * (len(paths) - 1) / (limit - 1)) for index in range(limit)]
+        return [paths[index] for index in indexes]
 
     def _path(self, run_id: str, artifact_type: str) -> Path | None:
         row = self.artifacts.latest(run_id, artifact_type)
@@ -132,6 +156,7 @@ class StageHandlers:
     def generate_creative_plan(self, run_id: str) -> None:
         if self._path(run_id, "creative-plan.json"):
             return
+        self._assert_budget()
         snapshot_path = self._path(run_id, "input-snapshot.json")
         if snapshot_path is None:
             raise RuntimeError("input snapshot missing")
@@ -140,8 +165,15 @@ class StageHandlers:
         run = self.runs.get(run_id)
         plan = self.openai.structured(
             CreativePlan,
-            "Design one 15-second product-selling story for Malaysia. Use product facts only.",
-            f"Product: {snapshot['name']}\nPreference: {run['creative_request']}",
+            CREATIVE_PLAN_INSTRUCTIONS,
+            "\n".join(
+                [
+                    f"产品词：{snapshot['name']}",
+                    "已确认产品事实："
+                    + json.dumps(snapshot["analysis"], ensure_ascii=False, separators=(",", ":")),
+                    f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
+                ]
+            ),
             images,
         )
         self._write(
@@ -173,26 +205,27 @@ class StageHandlers:
     def generate_board(self, run_id: str) -> None:
         if self._path(run_id, "board.png"):
             return
+        self._assert_budget()
         prompt = self._path(run_id, "board-prompt.txt")
         snapshot_path = self._path(run_id, "input-snapshot.json")
         if prompt is None or snapshot_path is None:
             raise RuntimeError("board inputs missing")
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
-        board = self.openai.generate_board(prompt.read_text(encoding="utf-8"), images)
+        board = self.openai.generate_board(prompt.read_text(encoding="utf-8"), images[:1])
         self._write(run_id, "generate_board", "board.png", board, "image/png")
 
     def generate_storyboard(self, run_id: str) -> None:
         if self._path(run_id, "storyboard.json"):
             return
+        self._assert_budget()
         board = self._path(run_id, "board.png")
         plan = self._path(run_id, "creative-plan.json")
         if board is None or plan is None:
             raise RuntimeError("storyboard inputs missing")
         storyboard = self.openai.structured(
             Storyboard,
-            "Return a contiguous 15-second storyboard. Product first appears in shot 3. "
-            "All dialogue is natural Malaysian Bahasa Melayu. Do not add subtitles.",
+            STORYBOARD_INSTRUCTIONS,
             plan.read_text(encoding="utf-8"),
             [board],
         )
@@ -230,17 +263,21 @@ class StageHandlers:
         return f"data:{mime};base64,{encoded}"
 
     def submit_seedance(self, run_id: str) -> None:
+        self._assert_budget()
         existing = self.attempts.external_task_id(run_id)
         if existing:
             self.runs.set_external_task(run_id, existing)
             return
         prompt = self._path(run_id, "seedance-prompt.txt")
-        board = self._path(run_id, "board.png")
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if prompt is None or board is None or snapshot_path is None:
+        if prompt is None or snapshot_path is None:
             raise RuntimeError("Seedance inputs missing")
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product_images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
+        product_images = self._select_paths(
+            product_images,
+            max(0, self.settings.seedance_reference_image_limit - 1),
+        )
         content: list[dict[str, object]] = [
             {"type": "text", "text": prompt.read_text(encoding="utf-8")}
         ]
@@ -250,13 +287,13 @@ class StageHandlers:
                 "image_url": {"url": self._data_url(path)},
                 "role": "reference_image",
             }
-            for path in [board, *product_images]
+            for path in product_images
         )
         request = {
             "content": content,
-            "duration": 15,
+            "duration": self.settings.seedance_duration_seconds,
             "ratio": "9:16",
-            "resolution": "1080p",
+            "resolution": self.settings.seedance_resolution,
             "generate_audio": True,
         }
         canonical = json.dumps(request, sort_keys=True, separators=(",", ":"))
@@ -280,6 +317,14 @@ class StageHandlers:
                 str(error),
             )
             raise
+        except PermanentProviderError as error:
+            self.attempts.mark_error(
+                attempt_id,
+                "rejected",
+                type(error).__name__,
+                str(error),
+            )
+            raise
         self.attempts.attach_external_task(attempt_id, task_id)
         self.runs.set_external_task(run_id, task_id)
 
@@ -298,7 +343,12 @@ class StageHandlers:
             raise ValueError("video URL must use HTTPS")
         self.runs.set_video_url(run_id, task.video_url)
         payload = json.dumps(
-            {"id": task.id, "status": task.status, "video_url": task.video_url},
+            {
+                "id": task.id,
+                "status": task.status,
+                "video_url": task.video_url,
+                "usage_tokens": task.usage_tokens,
+            },
             indent=2,
         ).encode()
         self._write(
@@ -324,11 +374,15 @@ class StageHandlers:
         response.raise_for_status()
         if not response.content:
             raise ValueError("downloaded video is empty")
+        final = self.media.normalize_vertical(
+            response.content,
+            self.settings.final_duration_seconds,
+        )
         self._write(
             run_id,
             "download_video",
             "final.mp4",
-            response.content,
+            final,
             "video/mp4",
         )
 
@@ -338,7 +392,7 @@ class StageHandlers:
         video = self._path(run_id, "final.mp4")
         if video is None:
             raise RuntimeError("final video missing")
-        report = self.media.probe(video, 15)
+        report = self.media.probe(video, self.settings.final_duration_seconds)
         self._write(
             run_id,
             "validate_media",

@@ -25,7 +25,9 @@
       </div>
     </div>
     {% if products %}
-    <form class="stack-form" method="post" action="/runs/new" data-confirm-paid="创建后将自动调用 GPT、GPT Image 与 Seedance，并产生真实费用。确定开始吗？">
+    <form class="stack-form" method="post" action="/runs/new"
+          data-submit-label="正在生成…"
+          data-submit-message="正在创建视频任务，请勿重复点击或关闭页面。">
       <label class="field">
         <span>选择已确认产品 <em>*</em></span>
         <select name="product_id" required>
@@ -40,12 +42,28 @@
       </label>
       <div class="cost-notice">
         <svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg>
-        <div><strong>本次操作会产生 API 费用</strong><span>系统会在提交前再次弹窗确认，且每个任务最多创建一个 Seedance 外部任务。</span></div>
+        <div><strong>全链路预算上限 ¥{{ '%.2f' | format(max_cost_cny) }}</strong><span>从首次产品分析到 15 秒成片，当前低成本路线预估约 ¥{{ '%.2f' | format(estimated_cost_cny) }}，固定使用 1 张产品图 + 1 张画板；配置超出预算时系统会拒绝提交。</span></div>
       </div>
+      <section class="cost-breakdown-card" aria-labelledby="cost-breakdown-title">
+        <div class="cost-breakdown-heading">
+          <div><span>END-TO-END COST</span><h3 id="cost-breakdown-title">MVP 全链路费用拆分</h3></div>
+          <strong>预估 ¥{{ '%.2f' | format(estimated_cost_cny) }}</strong>
+        </div>
+        <ul class="cost-breakdown-list">
+          {% for item in cost_breakdown %}
+          <li>
+            <div><strong>{{ item.label }}</strong><small>{{ item.provider }} · {{ item.note }}</small></div>
+            <span>¥{{ '%.2f' | format(item.cost_cny) }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="cost-disclaimer">以上为保守预估，不是服务商最终账单；产品已经分析时，该 ¥{{ '%.2f' | format(cost_by_key.product_analysis) }} 项不会再次调用。</p>
+      </section>
       <button class="button button-primary button-large" type="submit">
         <svg viewBox="0 0 24 24"><path d="m10 8 6 4-6 4V8Z"/><circle cx="12" cy="12" r="9"/></svg>
         开始自动生成
       </button>
+      <div class="submit-status submit-status-large" data-submit-status role="status" aria-live="polite" hidden></div>
     </form>
     {% else %}
     <div class="empty-state compact-empty">
@@ -61,8 +79,8 @@
     <span class="spec-kicker">FIXED OUTPUT</span>
     <h2>本次成片规格</h2>
     <ul class="spec-list">
-      <li><span><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5z"/></svg></span><div><strong>9:16 竖屏</strong><small>1080 × 1920 目标分辨率</small></div></li>
-      <li><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><strong>固定 15 秒</strong><small>连续剧情，一次生成整条视频</small></div></li>
+      <li><span><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5z"/></svg></span><div><strong>9:16 竖屏</strong><small>480P AI 生成，本地升至 1080 × 1920</small></div></li>
+      <li><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><strong>完整生成 15 秒</strong><small>整段动态内容由 Seedance 一次生成</small></div></li>
       <li><span><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><div><strong>真实商业片风格</strong><small>产品第 3 镜首次出现</small></div></li>
       <li><span><svg viewBox="0 0 24 24"><path d="M4 12h3l3-4v8l4-5 3 1h3"/></svg></span><div><strong>马来语对白与音频</strong><small>马来西亚场景，无字幕与水印</small></div></li>
     </ul>

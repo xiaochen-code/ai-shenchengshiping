@@ -7,7 +7,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from video_director.config import Settings
-from video_director.models import CreativePlan, ProductAnalysis, Shot, Storyboard
+from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
 from video_director.web import build_services, create_app
 
 
@@ -33,6 +33,8 @@ class FakeOpenAI:
             )
         if schema_type is CreativePlan:
             return CreativePlan(
+                hook="commuter problem",
+                usage_scenario="Kuala Lumpur commute",
                 pain_points=["busy morning"],
                 selling_points=["easy to carry"],
                 theme="daily ease",
@@ -40,45 +42,46 @@ class FakeOpenAI:
                 protagonist="adult",
                 locations=["home"],
                 film_style="clean commercial",
+                camera_language="quick hook then steady close-ups",
+                lighting="soft morning light",
+                color_palette="warm cream",
+                composition="vertical-safe centered action",
+                shot_count=8,
+                output_format="16:9 Chinese production board",
+                shot_outline=[
+                    ShotOutline(
+                        number=number,
+                        visual=f"visual {number}",
+                        dialogue_ms_my="",
+                        selling_point="easy to carry",
+                    )
+                    for number in range(1, 9)
+                ],
             )
+        boundaries = [0, 1.5, 3, 5, 7, 9, 11, 13, 15]
         return Storyboard(
+            total_duration=15,
             shots=[
                 Shot(
-                    number=1,
-                    start_seconds=0,
-                    end_seconds=5,
-                    framing="wide",
-                    action="problem",
-                    camera_move="static",
-                    lighting="day",
-                    dialogue_ms_my="Aduh",
-                    sound="room",
-                    asset_aliases=["@画板"],
-                ),
-                Shot(
-                    number=2,
-                    start_seconds=5,
-                    end_seconds=10,
-                    framing="medium",
-                    action="search",
+                    number=number,
+                    start_seconds=boundaries[number - 1],
+                    end_seconds=boundaries[number],
+                    scene="covered walkway",
+                    framing="close" if number >= 3 else "medium",
+                    action="product demonstration" if number >= 3 else "problem hook",
                     camera_move="push",
-                    lighting="day",
-                    dialogue_ms_my="Mana ya?",
-                    sound="room",
-                    asset_aliases=["@画板"],
-                ),
-                Shot(
-                    number=3,
-                    start_seconds=10,
-                    end_seconds=15,
-                    framing="close",
-                    action="reveal",
-                    camera_move="orbit",
-                    lighting="soft",
-                    dialogue_ms_my="Senang dibawa!",
-                    sound="music",
-                    asset_aliases=["@画板", "@参考产品图"],
-                ),
+                    camera_rhythm="quick" if number <= 2 else "steady",
+                    lighting="soft morning light",
+                    dialogue_ms_my="Senang dibawa!" if number == 5 else "",
+                    dialogue_zh="方便携带" if number == 5 else "",
+                    sound="city ambience",
+                    selling_point="easy to carry" if number >= 3 else "problem hook",
+                    transition="match cut",
+                    asset_aliases=(
+                        ["@画板", "@参考产品图"] if number >= 3 else ["@画板"]
+                    ),
+                )
+                for number in range(1, 9)
             ]
         )
 
@@ -148,15 +151,32 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     )
 
     products = client.get("/products")
+    new_run = client.get(f"/runs/new?product_id={product_id}")
     runs = client.get("/runs")
     detail = client.get(f"/runs/{run_id}")
     thumbnail = client.get(f"/products/{product_id}/thumbnail")
+    app_js = client.get("/static/app.js")
 
     assert products.status_code == 200
     assert "产品资产库" in products.text
+    assert 'data-submit-label="正在分析…"' in products.text
+    assert "预估 ¥0.29" in products.text
+    assert "data-confirm-paid" not in products.text
+    assert new_run.status_code == 200
+    assert 'data-submit-label="正在生成…"' in new_run.text
+    assert "data-confirm-paid" not in new_run.text
+    assert "MVP 全链路费用拆分" in new_run.text
+    assert "Seedance 2.0 Mini 480P" in new_run.text
+    assert "预估 ¥7.00" in new_run.text
     assert runs.status_code == 200
     assert "生成任务" in runs.text
     assert detail.status_code == 200
     assert detail.text.count('class="stage-item') == 10
+    assert "全链路费用拆分" in detail.text
+    assert "GPT 文本/视觉 · 预估 ¥0.25" in detail.text
+    assert "Seedance 15 秒 · 预估 ¥5.75" in detail.text
     assert thumbnail.status_code == 200
     assert thumbnail.headers["content-type"] == "image/png"
+    assert app_js.status_code == 200
+    assert "window.confirm" not in app_js.text
+    assert "data-submit-label" in app_js.text

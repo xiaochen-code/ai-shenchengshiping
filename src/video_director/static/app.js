@@ -8,8 +8,44 @@ document.querySelectorAll(".file-input").forEach((input) => {
   });
 });
 
-document.querySelectorAll("[data-confirm-paid]").forEach((form) => {
+document.querySelectorAll("form[data-submit-label]").forEach((form) => {
   form.addEventListener("submit", (event) => {
-    if (!window.confirm(form.dataset.confirmPaid)) event.preventDefault();
+    if (form.dataset.submitting === "true") {
+      event.preventDefault();
+      return;
+    }
+
+    form.dataset.submitting = "true";
+    form.setAttribute("aria-busy", "true");
+
+    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((button) => {
+      button.disabled = true;
+      if (button.tagName === "BUTTON") {
+        button.replaceChildren();
+        const spinner = document.createElement("span");
+        spinner.className = "spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        button.append(spinner, document.createTextNode(form.dataset.submitLabel));
+      } else {
+        button.value = form.dataset.submitLabel;
+      }
+    });
+
+    const feedback = form.querySelector("[data-submit-status]");
+    if (feedback) {
+      feedback.hidden = false;
+      feedback.textContent = form.dataset.submitMessage || form.dataset.submitLabel;
+    }
+
+    const statusTarget = document.getElementById(form.dataset.statusTarget || "");
+    if (statusTarget) {
+      statusTarget.classList.forEach((className) => {
+        if (className !== "status-badge" && className.startsWith("status-")) {
+          statusTarget.classList.remove(className);
+        }
+      });
+      statusTarget.classList.add("status-running");
+      statusTarget.textContent = form.dataset.runningStatus || form.dataset.submitLabel;
+    }
   });
 });

@@ -7,9 +7,11 @@ from PIL import Image
 from pydantic import SecretStr
 
 from video_director.config import Settings
-from video_director.models import CreativePlan, ProductAnalysis, Shot, Storyboard
+from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
 from video_director.providers.seedance import SeedanceTask
 from video_director.web import build_services
+
+FIXTURE_VIDEO = Path(__file__).parent / "fixtures" / "seedance-sample.mp4"
 
 
 def png() -> bytes:
@@ -32,75 +34,88 @@ def product_analysis() -> ProductAnalysis:
     )
 
 
+def creative_plan() -> CreativePlan:
+    return CreativePlan(
+        hook="A rushed commuter realizes her usual routine has failed",
+        usage_scenario="humid morning commute in Kuala Lumpur",
+        pain_points=["busy morning"],
+        selling_points=["easy to carry"],
+        theme="daily ease",
+        plot="problem to reveal",
+        protagonist="young Malaysian commuter",
+        locations=["apartment lobby", "covered walkway"],
+        film_style="clean commercial",
+        camera_language="fast handheld hook, then controlled close-ups",
+        lighting="soft tropical morning light",
+        color_palette="warm cream and fresh green",
+        composition="vertical-safe centered action with clean negative space",
+        shot_count=8,
+        output_format="16:9 Chinese production board",
+        shot_outline=[
+            ShotOutline(
+                number=number,
+                visual=f"visual {number}",
+                dialogue_ms_my="Aduh" if number == 1 else "",
+                selling_point="easy to carry" if number >= 3 else "problem hook",
+            )
+            for number in range(1, 9)
+        ],
+    )
+
+
 def storyboard() -> Storyboard:
+    boundaries = [0, 1.5, 3, 5, 7, 9, 11, 13, 15]
     return Storyboard(
+        total_duration=15,
         shots=[
             Shot(
-                number=1,
-                start_seconds=0,
-                end_seconds=5,
-                framing="wide",
-                action="problem",
-                camera_move="static",
-                lighting="day",
-                dialogue_ms_my="Aduh",
-                sound="room",
-                asset_aliases=["@画板"],
-            ),
-            Shot(
-                number=2,
-                start_seconds=5,
-                end_seconds=10,
-                framing="medium",
-                action="search",
-                camera_move="push",
-                lighting="day",
-                dialogue_ms_my="Mana ya?",
-                sound="room",
-                asset_aliases=["@画板"],
-            ),
-            Shot(
-                number=3,
-                start_seconds=10,
-                end_seconds=15,
-                framing="close",
-                action="reveal",
-                camera_move="orbit",
-                lighting="soft",
-                dialogue_ms_my="Senang dibawa!",
-                sound="music",
-                asset_aliases=["@画板", "@参考产品图"],
-            ),
-        ]
+                number=number,
+                start_seconds=boundaries[number - 1],
+                end_seconds=boundaries[number],
+                scene="covered walkway",
+                framing="close" if number >= 3 else "medium",
+                action="product demonstration" if number >= 3 else "problem hook",
+                camera_move="push" if number >= 3 else "handheld",
+                camera_rhythm="quick" if number <= 2 else "steady",
+                lighting="soft tropical daylight",
+                dialogue_ms_my="Senang dibawa!" if number == 5 else "",
+                dialogue_zh="方便携带" if number == 5 else "",
+                sound="city ambience and light music",
+                selling_point="easy to carry" if number >= 3 else "problem hook",
+                transition="match cut",
+                asset_aliases=["@画板", "@参考产品图"] if number >= 3 else ["@画板"],
+            )
+            for number in range(1, 9)
+        ],
     )
 
 
 class FakeOpenAI:
+    def __init__(self) -> None:
+        self.structured_calls = []
+        self.board_image_paths = []
+
     def structured(self, schema_type, instructions, text, image_paths):
+        self.structured_calls.append((schema_type, instructions, text, image_paths))
         if schema_type is ProductAnalysis:
             return product_analysis()
         if schema_type is CreativePlan:
-            return CreativePlan(
-                pain_points=["busy morning"],
-                selling_points=["easy to carry"],
-                theme="daily ease",
-                plot="problem to reveal",
-                protagonist="adult",
-                locations=["home"],
-                film_style="clean commercial",
-            )
+            return creative_plan()
         return storyboard()
 
     def generate_board(self, prompt, image_paths):
+        self.board_image_paths = list(image_paths)
         return png()
 
 
 class FakeSeedance:
     def __init__(self) -> None:
         self.create_calls = 0
+        self.last_request = None
 
     def create_task(self, request):
         self.create_calls += 1
+        self.last_request = request
         return "fake-task"
 
     def get_task(self, task_id):
@@ -123,31 +138,37 @@ class FakeDownload:
 
 
 class LocalSystem:
-    def __init__(self, services, seedance) -> None:
+    def __init__(self, services, openai, seedance) -> None:
         self.services = services
         self.runs = services.runs
         self.artifacts = services.artifacts
+        self.openai = openai
         self.seedance = seedance
 
     @property
     def seedance_create_calls(self) -> int:
         return self.seedance.create_calls
 
-    def create_confirmed_product(self) -> str:
+    @property
+    def seedance_request(self):
+        return self.seedance.last_request
+
+    def create_confirmed_product(self, image_count: int = 1) -> str:
         product_id = self.services.products.create("Cup", "No unsupported claims")
         payload = png()
-        relative = Path("products") / product_id / "main.png"
-        stored = self.services.store.atomic_write(relative, payload)
-        self.services.products.add_image(
-            product_id,
-            relative,
-            "image/png",
-            64,
-            64,
-            stored.size_bytes,
-            stored.sha256,
-            0,
-        )
+        for index in range(image_count):
+            relative = Path("products") / product_id / f"{index}.png"
+            stored = self.services.store.atomic_write(relative, payload)
+            self.services.products.add_image(
+                product_id,
+                relative,
+                "image/png",
+                64,
+                64,
+                stored.size_bytes,
+                stored.sha256,
+                index,
+            )
         self.services.products.save_analysis(product_id, product_analysis())
         self.services.products.confirm(product_id)
         return product_id
@@ -198,7 +219,7 @@ class RealSystem:
 
 @pytest.fixture
 def local_system(tmp_path: Path, monkeypatch) -> LocalSystem:
-    sample = Path("曼谷一杯到底-seedance2-15s.mp4").read_bytes()
+    sample = FIXTURE_VIDEO.read_bytes()
     monkeypatch.setattr(
         "video_director.workflow.httpx.get",
         lambda *args, **kwargs: FakeDownload(sample),
@@ -209,8 +230,9 @@ def local_system(tmp_path: Path, monkeypatch) -> LocalSystem:
         ark_api_key=SecretStr("y"),
         _env_file=None,
     )
+    openai = FakeOpenAI()
     seedance = FakeSeedance()
-    return LocalSystem(build_services(settings, FakeOpenAI(), seedance), seedance)
+    return LocalSystem(build_services(settings, openai, seedance), openai, seedance)
 
 
 @pytest.fixture

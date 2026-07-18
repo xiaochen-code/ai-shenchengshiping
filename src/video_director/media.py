@@ -1,5 +1,6 @@
 import json
 import subprocess
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -19,6 +20,62 @@ class MediaReport:
 
 
 class MediaValidator:
+    def normalize_vertical(self, payload: bytes, final_duration: int = 15) -> bytes:
+        """Normalize a fully generated clip to the 1080x1920 delivery format."""
+        with tempfile.TemporaryDirectory(prefix="video-director-") as directory:
+            source = Path(directory) / "source.mp4"
+            target = Path(directory) / "final.mp4"
+            source.write_bytes(payload)
+
+            probe = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_type",
+                    "-of",
+                    "json",
+                    str(source),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            has_audio = any(
+                stream.get("codec_type") == "audio"
+                for stream in json.loads(probe.stdout).get("streams", [])
+            )
+            command = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(source),
+                "-vf",
+                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,"
+                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,"
+                f"tpad=stop_mode=clone:stop_duration={final_duration},fps=24,format=yuv420p",
+            ]
+            if has_audio:
+                command.extend(["-af", "apad"])
+            command.extend(
+                [
+                    "-t",
+                    str(final_duration),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    "18",
+                ]
+            )
+            if has_audio:
+                command.extend(["-c:a", "aac", "-b:a", "192k"])
+            command.extend(["-movflags", "+faststart", str(target)])
+            subprocess.run(command, check=True, capture_output=True)
+            return target.read_bytes()
+
     def probe(self, path: Path, expected_duration: int = 15) -> MediaReport:
         result = subprocess.run(
             [

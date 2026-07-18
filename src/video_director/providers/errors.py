@@ -2,6 +2,10 @@ class TransientProviderError(RuntimeError):
     """A provider error that is safe to retry."""
 
 
+class PermanentProviderError(RuntimeError):
+    """The provider rejected a request before creating external work."""
+
+
 class SubmissionUnknownError(RuntimeError):
     """A create request may have succeeded remotely and must not be repeated."""
 

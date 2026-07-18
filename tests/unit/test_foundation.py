@@ -39,6 +39,35 @@ def test_public_config_never_contains_secrets(tmp_path: Path) -> None:
     assert "ark-secret" not in rendered
 
 
+def test_default_profile_uses_one_reference_and_stays_at_seven_yuan(tmp_path: Path) -> None:
+    low_cost = settings(tmp_path)
+    low_cost.assert_budget_profile()
+    assert low_cost.openai_board_use_reference_images is True
+    assert low_cost.openai_cost_allowance_cny == 1.25
+    assert low_cost.estimated_run_cost_cny == 7.0
+    breakdown = {item["key"]: item["cost_cny"] for item in low_cost.cost_breakdown_cny}
+    assert sum(breakdown.values()) == pytest.approx(7.0)
+    assert breakdown == {
+        "product_analysis": 0.29,
+        "creative_plan": 0.25,
+        "visual_board": 0.29,
+        "storyboard": 0.42,
+        "seedance_video": 5.75,
+        "local_processing": 0.0,
+    }
+    assert low_cost.stage_costs_cny["submit_seedance"] == 5.75
+
+    expensive = Settings(
+        data_dir=tmp_path / "other-data",
+        openai_api_key=SecretStr("openai-secret"),
+        ark_api_key=SecretStr("ark-secret"),
+        seedance_model="doubao-seedance-2-0-260128",
+        _env_file=None,
+    )
+    with pytest.raises(ValueError, match="不满足 7 元预算策略"):
+        expensive.assert_budget_profile()
+
+
 def test_storage_hashes_and_blocks_path_escape(tmp_path: Path) -> None:
     store = ArtifactStore(tmp_path)
     stored = store.atomic_write(Path("runs/r1/value.json"), b'{"ok":true}')

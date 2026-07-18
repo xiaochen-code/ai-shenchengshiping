@@ -1,7 +1,8 @@
 import base64
 import mimetypes
+from io import BytesIO
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from openai import (
     APIConnectionError,
@@ -10,9 +11,11 @@ from openai import (
     OpenAI,
     RateLimitError,
 )
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from video_director.config import Settings
+from video_director.models import Storyboard, StoryboardDraft, normalize_storyboard
 from video_director.providers.errors import TransientProviderError
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -40,46 +43,73 @@ class OpenAIProvider:
         image_paths: list[Path],
     ) -> SchemaT:
         content: list[dict[str, object]] = [{"type": "input_text", "text": text}]
-        for path in image_paths:
+        for path in self._select_paths(image_paths, self.settings.openai_vision_image_limit):
             mime = mimetypes.guess_type(path.name)[0] or "image/png"
             encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-            content.append({"type": "input_image", "image_url": f"data:{mime};base64,{encoded}"})
-        schema = schema_type.model_json_schema()
+            content.append(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{mime};base64,{encoded}",
+                    "detail": self.settings.openai_vision_detail,
+                }
+            )
+        parse_type = StoryboardDraft if schema_type is Storyboard else schema_type
+        max_output_tokens = (
+            self.settings.openai_storyboard_max_output_tokens
+            if schema_type is Storyboard
+            else self.settings.openai_max_output_tokens
+        )
         try:
-            response = self.client.responses.create(
+            response = self.client.responses.parse(
                 model=self.settings.openai_reasoning_model,
                 reasoning={"effort": self.settings.openai_reasoning_effort},
                 instructions=instructions,
                 input=[{"role": "user", "content": content}],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": schema_type.__name__,
-                        "strict": True,
-                        "schema": schema,
-                    }
-                },
+                text_format=parse_type,
+                max_output_tokens=max_output_tokens,
             )
         except TRANSIENT_ERRORS as error:
             raise TransientProviderError(str(error)) from error
-        return schema_type.model_validate_json(response.output_text)
+        if response.output_parsed is None:
+            raise ValueError("structured provider returned no parsed output")
+        if schema_type is Storyboard:
+            return cast(SchemaT, normalize_storyboard(cast(StoryboardDraft, response.output_parsed)))
+        return response.output_parsed
+
+    @staticmethod
+    def _select_paths(paths: list[Path], limit: int) -> list[Path]:
+        if len(paths) <= limit:
+            return paths
+        if limit == 1:
+            return [paths[0]]
+        indexes = [round(index * (len(paths) - 1) / (limit - 1)) for index in range(limit)]
+        return [paths[index] for index in indexes]
+
+    @staticmethod
+    def _prepare_board_reference(path: Path) -> tuple[str, bytes, str]:
+        with Image.open(path) as source:
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            image.save(output, format="PNG", optimize=True)
+        return ("product-reference.png", output.getvalue(), "image/png")
 
     def generate_board(self, prompt: str, image_paths: list[Path]) -> bytes:
-        handles = [path.open("rb") for path in image_paths]
+        if not self.settings.openai_board_use_reference_images:
+            raise ValueError("board product reference image must be enabled")
+        if not image_paths:
+            raise ValueError("board generation requires a product reference image")
+        reference = self._prepare_board_reference(image_paths[0])
         try:
-            try:
-                response = self.client.images.edit(
-                    model=self.settings.openai_image_model,
-                    image=handles,
-                    prompt=prompt,
-                    size="1536x1024",
-                    quality="high",
-                )
-            except TRANSIENT_ERRORS as error:
-                raise TransientProviderError(str(error)) from error
-        finally:
-            for handle in handles:
-                handle.close()
+            response = self.client.images.edit(
+                model=self.settings.openai_image_model,
+                image=[reference],
+                prompt=prompt,
+                size="1536x864",
+                quality=self.settings.openai_image_quality,
+            )
+        except TRANSIENT_ERRORS as error:
+            raise TransientProviderError(str(error)) from error
         encoded = response.data[0].b64_json
         if not encoded:
             raise ValueError("image provider returned no image data")

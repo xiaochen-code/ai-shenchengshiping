@@ -1,28 +1,94 @@
 from video_director.models import CreativePlan, ProductAnalysis, Storyboard
 
 FIXED_RULES = (
-    "The story takes place in Malaysia.",
-    "All spoken dialogue is natural conversational Bahasa Melayu used in Malaysia.",
-    "Generate dialogue, ambience, sound effects and music, but no subtitles, titles, "
-    "stickers, captions, corner labels or watermarks.",
-    "Preserve existing physical product text; do not add new screen text.",
-    "Shots 1 and 2 must not show the target product. The target product first appears in shot 3.",
-    "The cartoon production board guides continuity; the final video is realistic live action.",
+    "固定规则：故事发生在马来西亚，人物说自然口语化的马来西亚马来语。",
+    "镜头1、2不得出现目标产品；镜头3首次出现目标产品。",
+    "最终视频为9:16 TikTok竖屏、真人实拍质感，按上述文字分镜保持人物、场景和镜头连续性。",
+    "生成对白、环境声、音效和音乐；禁止生成字幕、标题、贴纸、角标、信息条或水印。",
+    "以@参考产品图为唯一外观依据，保持结构、比例、颜色、材质、部件、品牌和原有文字。",
+    "不得添加新的屏幕文字，不得使用禁用宣称。",
 )
+
+MAX_VIDEO_PROMPT_CHARS = 1900
+
+_DEFAULT_VIDEO_LIMITS = {
+    "creative": 48,
+    "appearance": 150,
+    "forbidden": 64,
+    "scene": 12,
+    "framing": 8,
+    "action": 28,
+    "camera_move": 12,
+    "camera_rhythm": 8,
+    "lighting": 12,
+    "dialogue_ms_my": 24,
+    "dialogue_zh": 12,
+    "sound": 16,
+    "transition": 10,
+    "selling_point": 16,
+    "asset_aliases": 32,
+}
+
+_TIGHT_VIDEO_LIMITS = {
+    "creative": 32,
+    "appearance": 100,
+    "forbidden": 36,
+    "scene": 9,
+    "framing": 5,
+    "action": 22,
+    "camera_move": 7,
+    "camera_rhythm": 4,
+    "lighting": 7,
+    "dialogue_ms_my": 28,
+    "dialogue_zh": 6,
+    "sound": 8,
+    "transition": 5,
+    "selling_point": 12,
+    "asset_aliases": 16,
+}
+
+
+def _compact(value: str, limit: int) -> str:
+    compact = " ".join(value.split())
+    return compact if len(compact) <= limit else compact[: limit - 1] + "…"
 
 
 def compile_board_prompt(plan: CreativePlan, product: ProductAnalysis) -> str:
-    return "\n".join(
+    lines = [
+        "【任务】根据输入的产品原图，生成一张16:9电影级画板/分镜脚本板/影视项目提案板。",
+        "【重要】这不是普通海报，也不是单张产品图，而是一张完整、专业、真实可拍的画板。",
+        f"【产品外观锁定】输入的产品原图是唯一外观依据。{product.appearance_lock}",
+        "不得改色、改形、改变结构比例、材质、包装、部件数量、品牌标识或可见文字；不得用相似产品替代。",
+        "【市场与语言】目标国家：马来西亚。所有说明文字使用中文；人物对白使用马来西亚马来语。",
+        f"【前三秒钩子】{plan.hook}",
+        f"【新使用场景线】{plan.usage_scenario}",
+        f"【用户痛点】{'；'.join(plan.pain_points)}",
+        f"【产品卖点】{'；'.join(plan.selling_points)}",
+        f"【主题/剧情】{plan.theme}；{plan.plot}",
+        f"【主角设定】{plan.protagonist}",
+        f"【场景】{'；'.join(plan.locations)}",
+        f"【电影类型】{plan.film_style}",
+        f"【镜头语言】{plan.camera_language}",
+        f"【光影】{plan.lighting}",
+        f"【色调】{plan.color_palette}",
+        f"【构图】{plan.composition}",
+        "【8个分镜画面】每个镜头必须有独立画面缩略图，并清楚标注“镜头1”至“镜头8”。",
+    ]
+    lines.extend(
+        f"镜头{shot.number}｜画面：{shot.visual}｜对白：{shot.dialogue_ms_my or '无'}｜卖点：{shot.selling_point}"
+        for shot in plan.shot_outline
+    )
+    lines.extend(
         [
-            "Create a 16:9 professional production board with cartoon people and a 3x3 layout.",
-            f"Theme: {plan.theme}",
-            f"Plot: {plan.plot}",
-            f"Protagonist: {plan.protagonist}",
-            f"Locations: {', '.join(plan.locations)}",
-            f"Style: {plan.film_style}",
-            f"Product lock: {product.appearance_lock}",
+            "【产品登场规则】镜头1和镜头2不得出现产品、包装、轮廓、品牌文字或可识别替代物；镜头3首次出现产品。",
+            "【画板结构】顶部为项目标题栏；左侧为主角设定，展示卡通人物参考图；中间为场景与美术设计，展示环境参考图、氛围图和简单平面示意；右侧为8个分镜画面；底部为信息卡片区。",
+            "【信息卡片区】必须包含：主题/剧情、主角设定、场景、电影类型、镜头语言、光影、色调、构图、分镜数量、输出格式。",
+            "【视觉风格】高级电影提案板、导演分镜感、production board感、图文混排、多模块网格化、大量清晰缩略图、卡通人物参考图、可读性强。",
+            "【排版限制】所有栏目标题、镜头标签、说明和信息卡使用简洁中文；对白只写马来语。避免长段文字、乱码、重复模块和装饰性假文字。",
+            "【输出】只输出一张完整画板图片，不输出纯文字说明，不拆成多张图。",
         ]
     )
+    return "\n".join(lines)
 
 
 def compile_seedance_prompt(
@@ -30,17 +96,56 @@ def compile_seedance_prompt(
     product: ProductAnalysis,
     creative_request: str,
 ) -> str:
+    prompt = _render_seedance_prompt(
+        storyboard,
+        product,
+        creative_request,
+        _DEFAULT_VIDEO_LIMITS,
+    )
+    if len(prompt) <= MAX_VIDEO_PROMPT_CHARS:
+        return prompt
+
+    prompt = _render_seedance_prompt(
+        storyboard,
+        product,
+        creative_request,
+        _TIGHT_VIDEO_LIMITS,
+    )
+    if len(prompt) > MAX_VIDEO_PROMPT_CHARS:
+        raise AssertionError("compact video prompt unexpectedly exceeds 1900 characters")
+    return prompt
+
+
+def _render_seedance_prompt(
+    storyboard: Storyboard,
+    product: ProductAnalysis,
+    creative_request: str,
+    limits: dict[str, int],
+) -> str:
     lines = [
-        f"Creative preference: {creative_request}",
-        f"Product lock: {product.appearance_lock}",
+        f"创意偏好：{_compact(creative_request, limits['creative'])}",
+        f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
     ]
-    lines.extend(f"Forbidden claim: {claim}" for claim in product.forbidden_claims)
-    for shot in storyboard.shots:
+    if product.forbidden_claims:
         lines.append(
-            f"Shot {shot.number} {shot.start_seconds:.1f}-{shot.end_seconds:.1f}s: "
-            f"{shot.framing}; {shot.action}; {shot.camera_move}; "
-            f"dialogue={shot.dialogue_ms_my}; sound={shot.sound}; "
-            f"assets={','.join(shot.asset_aliases)}"
+            f"禁用宣称：{_compact('；'.join(product.forbidden_claims), limits['forbidden'])}"
+        )
+    for shot in storyboard.shots:
+        aliases = ",".join(alias for alias in shot.asset_aliases if alias != "@画板") or "无"
+        lines.append(
+            f"镜头{shot.number} {shot.start_seconds:g}-{shot.end_seconds:g}秒｜"
+            f"场景:{_compact(shot.scene, limits['scene'])}/"
+            f"{_compact(shot.framing, limits['framing'])}｜"
+            f"画面:{_compact(shot.action, limits['action'])}｜"
+            f"运镜:{_compact(shot.camera_move, limits['camera_move'])}/"
+            f"{_compact(shot.camera_rhythm, limits['camera_rhythm'])}｜"
+            f"光:{_compact(shot.lighting, limits['lighting'])}｜"
+            f"对白:{_compact(shot.dialogue_ms_my, limits['dialogue_ms_my'])}"
+            f"({_compact(shot.dialogue_zh, limits['dialogue_zh'])})｜"
+            f"声音:{_compact(shot.sound, limits['sound'])}｜"
+            f"转场:{_compact(shot.transition, limits['transition'])}｜"
+            f"卖点:{_compact(shot.selling_point, limits['selling_point'])}｜"
+            f"素材:{_compact(aliases, limits['asset_aliases'])}"
         )
     lines.extend(FIXED_RULES)
     return "\n".join(lines)
