@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -8,8 +7,7 @@ from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from PIL import Image, UnidentifiedImageError
-
+from video_director.catalog_images import validate_image
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -134,23 +132,13 @@ def build_services(
     )
 
 
-def decode_image(payload: bytes) -> tuple[str, int, int, str]:
+def decode_image(payload: bytes, max_bytes: int) -> tuple[str, int, int, str]:
     """Validate image bytes independently of the browser-provided content type."""
-    if len(payload) > 30 * 1024 * 1024:
-        raise HTTPException(422, "单张图片不能超过 30 MB")
     try:
-        with Image.open(BytesIO(payload)) as image:
-            image.verify()
-        with Image.open(BytesIO(payload)) as image:
-            image_format = image.format or ""
-            mime = Image.MIME.get(image_format)
-            width, height = image.size
-    except (UnidentifiedImageError, OSError) as error:
-        raise HTTPException(422, "图片无法解码") from error
-    if mime not in {"image/png", "image/jpeg", "image/webp"}:
-        raise HTTPException(422, "只支持 PNG、JPEG 和 WebP 图片")
-    suffix = ".jpg" if image_format == "JPEG" else f".{image_format.lower()}"
-    return mime, width, height, suffix
+        image = validate_image(payload, max_bytes)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return image.mime_type, image.width, image.height, image.suffix
 
 
 @router.get("/", include_in_schema=False)
@@ -193,12 +181,13 @@ async def create_product(
     if not name.strip() or not images:
         raise HTTPException(422, "产品名称和图片必填")
 
+    services: Services = request.app.state.services
     decoded: list[tuple[bytes, str, int, int, str]] = []
     for upload in images:
         payload = await upload.read()
-        decoded.append((payload, *decode_image(payload)))
-
-    services: Services = request.app.state.services
+        decoded.append(
+            (payload, *decode_image(payload, services.settings.catalog_image_max_bytes))
+        )
     product_id = services.products.create(name.strip(), user_notes)
     for index, (payload, mime, width, height, suffix) in enumerate(decoded):
         relative = Path("products") / product_id / f"{uuid4()}{suffix}"

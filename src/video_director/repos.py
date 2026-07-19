@@ -213,8 +213,14 @@ class ProductRepository:
         sha256: str,
         sort_order: int,
     ) -> str:
-        image_id = str(uuid.uuid4())
         with self.db.transaction() as connection:
+            existing = connection.execute(
+                "SELECT id FROM product_images WHERE product_id=? AND sha256=?",
+                (product_id, sha256),
+            ).fetchone()
+            if existing is not None:
+                return str(existing["id"])
+            image_id = str(uuid.uuid4())
             connection.execute(
                 """INSERT INTO product_images(
                    id,product_id,relative_path,sort_order,mime_type,width,height,
