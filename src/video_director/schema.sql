@@ -110,3 +110,46 @@ CREATE TABLE IF NOT EXISTS api_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_stages_claim
 ON stages(status, not_before_at, lease_expires_at);
+
+CREATE TABLE IF NOT EXISTS batches (
+    id TEXT PRIMARY KEY,
+    source_name TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    import_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    total_items INTEGER NOT NULL DEFAULT 0,
+    matched_auto_count INTEGER NOT NULL DEFAULT 0,
+    review_required_count INTEGER NOT NULL DEFAULT 0,
+    unmatched_count INTEGER NOT NULL DEFAULT 0,
+    invalid_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch_items (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES batches(id),
+    source_locator TEXT NOT NULL,
+    source_excerpt TEXT NOT NULL,
+    raw_fields_json TEXT NOT NULL,
+    normalized_json TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    parse_status TEXT NOT NULL,
+    match_status TEXT NOT NULL,
+    product_id TEXT REFERENCES products(id),
+    candidates_json TEXT NOT NULL DEFAULT '[]',
+    match_score REAL,
+    match_reason TEXT,
+    reviewed_by TEXT,
+    review_reason TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(batch_id, source_locator, content_sha256)
+);
+
+CREATE INDEX IF NOT EXISTS idx_batch_items_status
+ON batch_items(batch_id, match_status);
+
+CREATE INDEX IF NOT EXISTS idx_batch_items_product
+ON batch_items(product_id);

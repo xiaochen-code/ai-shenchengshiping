@@ -1,0 +1,98 @@
+import hashlib
+import json
+import uuid
+
+from video_director.batches import MatchDecision, NormalizedBrief
+from video_director.db import Database
+from video_director.repos import now
+
+
+class BatchRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def create(self, source_name: str, source_sha256: str, import_type: str) -> str:
+        batch_id = str(uuid.uuid4())
+        timestamp = now()
+        with self.db.transaction() as connection:
+            connection.execute(
+                """INSERT INTO batches(
+                   id,source_name,source_sha256,import_type,status,created_at,updated_at
+                   ) VALUES(?,?,?,?,?,?,?)""",
+                (batch_id, source_name, source_sha256, import_type, "draft", timestamp, timestamp),
+            )
+        return batch_id
+
+    def add_item(self, batch_id: str, brief: NormalizedBrief) -> str:
+        item_id = str(uuid.uuid4())
+        timestamp = now()
+        normalized_json = brief.model_dump_json()
+        content_sha256 = hashlib.sha256(normalized_json.encode("utf-8")).hexdigest()
+        with self.db.transaction() as connection:
+            connection.execute(
+                """INSERT INTO batch_items(
+                   id,batch_id,source_locator,source_excerpt,raw_fields_json,
+                   normalized_json,content_sha256,parse_status,match_status,
+                   created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    item_id,
+                    batch_id,
+                    brief.source_locator,
+                    brief.source_excerpt,
+                    json.dumps(brief.raw_fields, ensure_ascii=False, sort_keys=True),
+                    normalized_json,
+                    content_sha256,
+                    "parsed",
+                    "pending",
+                    timestamp,
+                    timestamp,
+                ),
+            )
+            connection.execute(
+                "UPDATE batches SET total_items=total_items+1,updated_at=? WHERE id=?",
+                (timestamp, batch_id),
+            )
+        return item_id
+
+    def save_match(self, item_id: str, decision: MatchDecision) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE batch_items SET match_status=?,product_id=?,candidates_json=?,
+                   match_score=?,match_reason=?,updated_at=? WHERE id=?""",
+                (
+                    decision.status,
+                    decision.product_id,
+                    json.dumps(
+                        [candidate.model_dump() for candidate in decision.candidates],
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    decision.score,
+                    decision.reason,
+                    now(),
+                    item_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("batch item not found")
+
+    def review(self, item_id: str, product_id: str, reviewer: str, reason: str) -> None:
+        if not reviewer.strip() or not reason.strip():
+            raise ValueError("reviewer and reason are required")
+        with self.db.transaction() as connection:
+            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
+                raise ValueError("product not found")
+            changed = connection.execute(
+                """UPDATE batch_items SET match_status='ready',product_id=?,reviewed_by=?,
+                   review_reason=?,reviewed_at=?,updated_at=? WHERE id=?""",
+                (product_id, reviewer.strip(), reason.strip(), now(), now(), item_id),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("batch item not found")
+
+    def get_item(self, item_id: str) -> dict[str, object]:
+        with self.db.connect() as connection:
+            row = connection.execute("SELECT * FROM batch_items WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise ValueError("batch item not found")
+        return dict(row)
