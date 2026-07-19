@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sqlite3
 import uuid
 
 from video_director.batches import MatchDecision, NormalizedBrief
@@ -14,10 +15,10 @@ class BatchRepository:
         "review_required": {"ready", "running"},
         "ready": {"running"},
         "running": {"paused", "completed", "partially_failed", "failed"},
-        "paused": {"running"},
+        "paused": {"running", "completed", "partially_failed", "failed"},
         "completed": set(),
-        "partially_failed": set(),
-        "failed": set(),
+        "partially_failed": {"running"},
+        "failed": {"running"},
     }
 
     def __init__(self, db: Database) -> None:
@@ -215,23 +216,33 @@ class BatchRepository:
 
     def set_batch_state(self, batch_id: str, state: str) -> None:
         with self.db.transaction() as connection:
-            row = connection.execute(
-                "SELECT status FROM batches WHERE id=?", (batch_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError("batch not found")
-            current = str(row["status"])
-            if state not in self.TRANSITIONS.get(current, set()):
-                raise ValueError(f"illegal batch state transition: {current} -> {state}")
-            timestamp = now()
-            connection.execute(
-                """UPDATE batches SET status=?,
-                   started_at=CASE WHEN ?='running' AND started_at IS NULL THEN ? ELSE started_at END,
-                   paused_at=CASE WHEN ?='paused' THEN ? WHEN ?='running' THEN NULL ELSE paused_at END,
-                   completed_at=CASE WHEN ? IN ('completed','partially_failed','failed') THEN ? ELSE completed_at END,
-                   updated_at=? WHERE id=?""",
-                (
-                    state, state, timestamp, state, timestamp, state,
-                    state, timestamp, timestamp, batch_id,
-                ),
-            )
+            self.set_batch_state_in_transaction(connection, batch_id, state)
+
+    def set_batch_state_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        batch_id: str,
+        state: str,
+    ) -> None:
+        row = connection.execute(
+            "SELECT status FROM batches WHERE id=?", (batch_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("batch not found")
+        current = str(row["status"])
+        if state == current:
+            return
+        if state not in self.TRANSITIONS.get(current, set()):
+            raise ValueError(f"illegal batch state transition: {current} -> {state}")
+        timestamp = now()
+        connection.execute(
+            """UPDATE batches SET status=?,
+               started_at=CASE WHEN ?='running' AND started_at IS NULL THEN ? ELSE started_at END,
+               paused_at=CASE WHEN ?='paused' THEN ? WHEN ?='running' THEN NULL ELSE paused_at END,
+               completed_at=CASE WHEN ? IN ('completed','partially_failed','failed') THEN ? ELSE completed_at END,
+               updated_at=? WHERE id=?""",
+            (
+                state, state, timestamp, state, timestamp, state,
+                state, timestamp, timestamp, batch_id,
+            ),
+        )

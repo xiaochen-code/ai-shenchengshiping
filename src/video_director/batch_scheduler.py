@@ -1,3 +1,4 @@
+from video_director.batch_repos import BatchRepository
 from video_director.batches import NormalizedBrief
 from video_director.db import Database
 from video_director.repos import ProductRepository, RunRepository, now
@@ -16,6 +17,7 @@ class BatchScheduler:
         self.db = db
         self.products = products
         self.runs = runs
+        self.batches = BatchRepository(db)
         self.global_limit = global_limit
 
     def tick(self) -> list[str]:
@@ -89,3 +91,106 @@ class BatchScheduler:
                     created.append(run_id)
                     global_slots -= 1
         return created
+
+    def reconcile(self) -> int:
+        mapped_status = {
+            "queued": "queued",
+            "running": "running",
+            "completed": "completed",
+            "completed_with_warnings": "completed",
+            "failed": "failed",
+            "submission_unknown": "submission_unknown",
+        }
+        updated = 0
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                """SELECT bi.id,r.status,r.error_code,r.error_message
+                   FROM batch_items bi JOIN runs r ON r.id=bi.run_id"""
+            ).fetchall()
+            for row in rows:
+                generation_status = mapped_status.get(str(row["status"]), "running")
+                updated += connection.execute(
+                    """UPDATE batch_items SET generation_status=?,
+                       generation_error_code=?,generation_error_message=?,updated_at=?
+                       WHERE id=? AND (
+                           generation_status<>?
+                           OR COALESCE(generation_error_code,'')<>COALESCE(?,'')
+                           OR COALESCE(generation_error_message,'')<>COALESCE(?,'')
+                       )""",
+                    (
+                        generation_status,
+                        row["error_code"],
+                        row["error_message"],
+                        now(),
+                        row["id"],
+                        generation_status,
+                        row["error_code"],
+                        row["error_message"],
+                    ),
+                ).rowcount
+            active_batches = connection.execute(
+                "SELECT id FROM batches WHERE status IN ('running','paused')"
+            ).fetchall()
+            for batch in active_batches:
+                summary = connection.execute(
+                    """SELECT COUNT(*) AS selected_count,
+                       SUM(run_id IS NOT NULL) AS bound_count,
+                       SUM(generation_status='completed') AS completed_count,
+                       SUM(generation_status IN ('failed','submission_unknown'))
+                           AS failed_count
+                       FROM batch_items WHERE batch_id=? AND selected=1""",
+                    (batch["id"],),
+                ).fetchone()
+                selected = int(summary["selected_count"] or 0)
+                completed = int(summary["completed_count"] or 0)
+                failed = int(summary["failed_count"] or 0)
+                if (
+                    selected == 0
+                    or int(summary["bound_count"] or 0) != selected
+                    or completed + failed != selected
+                ):
+                    continue
+                if completed == selected:
+                    terminal = "completed"
+                elif failed == selected:
+                    terminal = "failed"
+                else:
+                    terminal = "partially_failed"
+                self.batches.set_batch_state_in_transaction(
+                    connection,
+                    str(batch["id"]),
+                    terminal,
+                )
+        return updated
+
+    def pause(self, batch_id: str) -> None:
+        self.batches.set_batch_state(batch_id, "paused")
+
+    def resume(self, batch_id: str) -> int:
+        self.batches.set_batch_state(batch_id, "running")
+        return len(self.tick())
+
+    def retry_failed_item(self, item_id: str) -> None:
+        item = self.batches.get_item(item_id)
+        if item["run_id"] is None:
+            raise ValueError("batch item has no run")
+        self.runs.manual_retry(str(item["run_id"]))
+        with self.db.transaction() as connection:
+            connection.execute(
+                """UPDATE batch_items SET generation_status='running',
+                   generation_error_code=NULL,generation_error_message=NULL,updated_at=?
+                   WHERE id=?""",
+                (now(), item_id),
+            )
+            batch = connection.execute(
+                "SELECT status FROM batches WHERE id=?", (item["batch_id"],)
+            ).fetchone()
+            if batch is not None and batch["status"] in {
+                "failed",
+                "partially_failed",
+            }:
+                self.batches.set_batch_state_in_transaction(
+                    connection,
+                    str(item["batch_id"]),
+                    "running",
+                )
