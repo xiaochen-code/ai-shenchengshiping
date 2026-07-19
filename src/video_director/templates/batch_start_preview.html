@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}启动确认 · AI Video Studio{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">BUDGET CONFIRMATION</span><h1>批次启动二次确认</h1><p>{{ batch.source_name }} · 请核对数量、预算和并发后再启动。</p></div><a class="button button-secondary" href="/batches/{{ batch.id }}/review">返回审核</a></header>
+<section class="panel batch-confirm-panel">
+  <div class="import-summary">
+    <article><strong>{{ preview.selected_count }}</strong><span>共 {{ preview.selected_count }} 条</span></article>
+    <article><strong>¥{{ '%.2f'|format(preview.estimated_cost_per_item) }}</strong><span>单条预估</span></article>
+    <article><strong>¥{{ '%.2f'|format(preview.estimated_total_cost) }}</strong><span>合计预估</span></article>
+    <article><strong>{{ preview.concurrency_limit }}</strong><span>批次并发</span></article>
+  </div>
+  <form class="batch-confirm-form" method="post" action="/batches/{{ batch.id }}/start">
+    {% for item_id in item_ids %}<input type="hidden" name="item_ids" value="{{ item_id }}">{% endfor %}
+    <label class="field"><span>本批预算上限（人民币）</span><input name="budget_limit" type="number" min="{{ preview.estimated_total_cost }}" step="0.01" value="{{ '%.2f'|format(preview.estimated_total_cost) }}" required><small>服务器会在启动时重新计算；低于当前预估将拒绝启动。</small></label>
+    <button class="button button-success button-large" type="submit">确认启动 {{ preview.selected_count }} 条视频</button>
+  </form>
+</section>
+<p class="cost-disclaimer">暂停只会停止创建新的生成任务，不会取消已提交给服务商的任务。</p>
+{% endblock %}

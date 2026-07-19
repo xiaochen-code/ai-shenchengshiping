@@ -77,6 +77,24 @@ class BatchBudgetService:
         with self.db.connect() as connection:
             return self._preview(connection, batch_id, item_ids)
 
+    def eligible_item_ids(self, batch_id: str) -> list[str]:
+        with self.db.connect() as connection:
+            rows = connection.execute(
+                """SELECT bi.id FROM batch_items bi
+                   JOIN products p ON p.id=bi.product_id
+                   WHERE bi.batch_id=?
+                     AND bi.match_status IN ('ready','matched_auto')
+                     AND p.analysis_status='confirmed'
+                     AND p.confirmed_at IS NOT NULL
+                     AND p.sku_normalized IS NOT NULL
+                     AND EXISTS(
+                         SELECT 1 FROM product_images pi WHERE pi.product_id=p.id
+                     )
+                   ORDER BY bi.rowid""",
+                (batch_id,),
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
     def confirm(
         self,
         batch_id: str,
@@ -90,6 +108,24 @@ class BatchBudgetService:
             preview = self._preview(connection, batch_id, unique_ids)
             if budget_limit < preview.estimated_total_cost:
                 raise ValueError("batch budget is below the current estimate")
+            batch = connection.execute(
+                "SELECT status FROM batches WHERE id=?", (batch_id,)
+            ).fetchone()
+            if batch is None:
+                raise ValueError("batch not found")
+            if batch["status"] in {
+                "running",
+                "paused",
+                "completed",
+                "partially_failed",
+                "failed",
+            }:
+                selected = connection.execute(
+                    "SELECT id FROM batch_items WHERE batch_id=? AND selected=1",
+                    (batch_id,),
+                ).fetchall()
+                if {str(row["id"]) for row in selected} != set(unique_ids):
+                    raise ValueError("batch selection cannot change after start")
             placeholders = ",".join("?" for _ in unique_ids)
             connection.execute(
                 "UPDATE batch_items SET selected=0 WHERE batch_id=? AND run_id IS NULL",

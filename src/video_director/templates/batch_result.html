@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}批量生成进度 · AI Video Studio{% endblock %}
+{% block head %}{% if batch.status in ['running', 'paused'] %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">BATCH PROGRESS</span><h1>批量生成进度</h1><p>{{ batch.source_name }} · 状态 {{ batch.status }}</p></div><a class="button button-secondary" href="/batches/{{ batch.id }}/results.csv">导出 CSV</a></header>
+<section class="import-summary" aria-label="生成进度">
+  <article><strong>{{ items|length }}</strong><span>已选择</span></article>
+  <article><strong>{{ completed_count }}</strong><span>已完成</span></article>
+  <article><strong>{{ active_count }}</strong><span>等待或生成中</span></article>
+  <article><strong>{{ failed_count }}</strong><span>失败或状态未知</span></article>
+</section>
+<section class="panel batch-result-controls">
+  <div><strong>预估 ¥{{ '%.2f'|format(batch.estimated_total_cost) }}</strong><span>预算上限 ¥{{ '%.2f'|format(batch.budget_limit or 0) }} · 并发 {{ batch.concurrency_limit }}</span></div>
+  <div>{% if batch.status == 'running' %}<form method="post" action="/batches/{{ batch.id }}/pause"><button class="button button-secondary" type="submit">暂停新增任务</button></form>{% elif batch.status == 'paused' %}<form method="post" action="/batches/{{ batch.id }}/resume"><button class="button button-success" type="submit">继续并补满队列</button></form>{% endif %}</div>
+</section>
+<section class="panel table-panel"><div class="table-scroll"><table class="run-table"><thead><tr><th>来源 / SKU</th><th>匹配</th><th>生成状态</th><th>当前阶段</th><th>进度</th><th>结果</th></tr></thead><tbody>
+{% for item in items %}<tr>
+  <td><strong>{{ item.source_locator }}</strong><br><code>{{ item.product.sku }}</code></td>
+  <td>{{ item.match_status }} · {{ '%.3f'|format(item.match_score or 0) }}</td>
+  <td><span class="status-badge status-{{ item.generation_status }}">{{ item.generation_status }}</span>{% if item.generation_error_message %}<small class="batch-error">{{ item.generation_error_message }}</small>{% endif %}</td>
+  <td>{% if item.run %}{{ item.run.current_stage }}{% else %}尚未排队{% endif %}</td>
+  <td><div class="progress-cell"><div class="progress-track"><span style="width: {{ item.progress }}%"></span></div><small>{{ item.progress }}%</small></div></td>
+  <td>{% if item.run_id %}<a class="button button-ghost" href="/runs/{{ item.run_id }}">查看任务</a>{% endif %}{% if item.run and item.run.status == 'failed' %}<form class="inline-form" method="post" action="/batch-items/{{ item.id }}/retry"><button class="button button-secondary" type="submit">安全重试</button></form>{% endif %}{% if item.run and item.run.video_url %}<a class="button button-success" href="{{ item.run.video_url }}">成片</a>{% endif %}</td>
+</tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

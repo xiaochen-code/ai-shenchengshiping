@@ -29,7 +29,7 @@ def test_batch_upload_and_review_page_show_auditable_match(local_system) -> None
     assert "row:2" in review.text
     assert "痛点开场" in review.text
     assert "TEST-CUP" in review.text
-    assert "启动视频" not in review.text
+    assert "选择并预估" in review.text
     assert product_id in review.text
 
 

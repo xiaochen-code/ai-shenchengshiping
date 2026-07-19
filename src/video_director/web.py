@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import csv
+import io
 import json
 from pathlib import Path
 from typing import Annotated
@@ -256,8 +258,10 @@ def batch_review_page(request: Request, batch_id: str) -> HTMLResponse:
     except ValueError as error:
         raise HTTPException(404, "批次不存在") from error
     items = services.batches.list_items(batch_id)
+    eligible_ids = set(services.batch_budget.eligible_item_ids(batch_id))
     for item in items:
         item["candidates"] = json.loads(str(item["candidates_json"]))
+        item["eligible"] = str(item["id"]) in eligible_ids
     products = services.products.list_all()
     return templates.TemplateResponse(
         request,
@@ -267,6 +271,191 @@ def batch_review_page(request: Request, batch_id: str) -> HTMLResponse:
             "items": items,
             "products": products,
             "products_by_id": {str(product["id"]): product for product in products},
+        },
+    )
+
+
+@router.post("/batches/{batch_id}/start/preview", response_class=HTMLResponse)
+def preview_batch_start(
+    request: Request,
+    batch_id: str,
+    scope: Annotated[str, Form()],
+    item_ids: Annotated[list[str] | None, Form()] = None,
+) -> HTMLResponse:
+    services: Services = request.app.state.services
+    if scope not in {"selected", "all"}:
+        raise HTTPException(422, "启动范围无效")
+    selected = (
+        services.batch_budget.eligible_item_ids(batch_id)
+        if scope == "all"
+        else (item_ids or [])
+    )
+    try:
+        batch = services.batches.get(batch_id)
+        preview = services.batch_budget.preview(batch_id, selected)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return templates.TemplateResponse(
+        request,
+        "batch_start_preview.html",
+        {
+            "batch": batch,
+            "item_ids": selected,
+            "preview": preview,
+        },
+    )
+
+
+@router.post("/batches/{batch_id}/start")
+def start_batch(
+    request: Request,
+    batch_id: str,
+    item_ids: Annotated[list[str], Form()],
+    budget_limit: Annotated[float, Form()],
+) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        services.batch_budget.confirm(batch_id, item_ids, budget_limit)
+        batch = services.batches.get(batch_id)
+        if batch["status"] in {"ready", "review_required"}:
+            services.batches.set_batch_state(batch_id, "running")
+        elif batch["status"] != "running":
+            raise ValueError("batch cannot be started from its current state")
+        services.batch_scheduler.tick()
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
+
+
+def batch_result_context(services: Services, batch_id: str) -> dict[str, object]:
+    services.batch_scheduler.reconcile()
+    batch = services.batches.get(batch_id)
+    items = [
+        item for item in services.batches.list_items(batch_id) if item["selected"] == 1
+    ]
+    completed = 0
+    failed = 0
+    for item in items:
+        item["product"] = services.products.get(str(item["product_id"]))
+        item["run"] = None
+        item["progress"] = 0
+        if item["run_id"] is not None:
+            run_id = str(item["run_id"])
+            run = services.runs.get(run_id)
+            stages = services.runs.list_stages(run_id)
+            item["run"] = run
+            item["progress"] = round(
+                sum(stage["status"] == "succeeded" for stage in stages)
+                / len(STAGES)
+                * 100
+            )
+        if item["generation_status"] == "completed":
+            completed += 1
+        if item["generation_status"] in {"failed", "submission_unknown"}:
+            failed += 1
+    return {
+        "batch": batch,
+        "items": items,
+        "completed_count": completed,
+        "failed_count": failed,
+        "active_count": len(items) - completed - failed,
+    }
+
+
+@router.get("/batches/{batch_id}/results", response_class=HTMLResponse)
+def batch_results_page(request: Request, batch_id: str) -> HTMLResponse:
+    try:
+        context = batch_result_context(request.app.state.services, batch_id)
+    except ValueError as error:
+        raise HTTPException(404, "批次不存在") from error
+    return templates.TemplateResponse(
+        request,
+        "batch_result.html",
+        context,
+    )
+
+
+@router.post("/batches/{batch_id}/pause")
+def pause_batch(request: Request, batch_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.batch_scheduler.pause(batch_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
+
+
+@router.post("/batches/{batch_id}/resume")
+def resume_batch(request: Request, batch_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.batch_scheduler.resume(batch_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
+
+
+@router.post("/batch-items/{item_id}/retry")
+def retry_batch_item(request: Request, item_id: str) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        item = services.batches.get_item(item_id)
+        services.batch_scheduler.retry_failed_item(item_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return RedirectResponse(
+        f"/batches/{item['batch_id']}/results",
+        status_code=303,
+    )
+
+
+@router.get("/batches/{batch_id}/results.csv")
+def export_batch_results(request: Request, batch_id: str) -> Response:
+    services: Services = request.app.state.services
+    try:
+        context = batch_result_context(services, batch_id)
+    except ValueError as error:
+        raise HTTPException(404, "批次不存在") from error
+    output = io.StringIO(newline="")
+    fields = (
+        "source_locator",
+        "source_excerpt",
+        "sku",
+        "match_status",
+        "match_score",
+        "run_id",
+        "run_status",
+        "current_stage",
+        "error_code",
+        "error_message",
+        "estimated_cost_cny",
+        "video_url",
+    )
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    batch = context["batch"]
+    for item in context["items"]:
+        run = item["run"] or {}
+        product = item["product"]
+        writer.writerow(
+            {
+                "source_locator": item["source_locator"],
+                "source_excerpt": item["source_excerpt"],
+                "sku": product["sku"],
+                "match_status": item["match_status"],
+                "match_score": item["match_score"],
+                "run_id": item["run_id"] or "",
+                "run_status": run.get("status", "not_started"),
+                "current_stage": run.get("current_stage", ""),
+                "error_code": run.get("error_code", ""),
+                "error_message": run.get("error_message", ""),
+                "estimated_cost_cny": batch["estimated_cost_per_item"],
+                "video_url": run.get("video_url", ""),
+            }
+        )
+    return Response(
+        output.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="batch-{batch_id}.csv"'
         },
     )
 
