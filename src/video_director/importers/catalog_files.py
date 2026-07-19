@@ -12,6 +12,8 @@ HEADERS = (
     "SKU", "产品名称", "系列", "品牌", "型号", "颜色", "规格JSON",
     "系列共用卖点", "系列禁用声明", "别名", "图片", "产品备注",
 )
+SIMPLE_HEADERS = ("SKU", "产品名称", "图片")
+REQUIRED_HEADERS = frozenset({"SKU", "产品名称"})
 
 
 def _split(value: object) -> list[str]:
@@ -43,6 +45,20 @@ def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
     )
 
 
+def validate_catalog_headers(headers: list[str]) -> None:
+    if not headers or any(not header for header in headers):
+        raise ValueError("产品目录包含空白表头")
+    duplicates = sorted({header for header in headers if headers.count(header) > 1})
+    if duplicates:
+        raise ValueError(f"产品目录包含重复表头: {' | '.join(duplicates)}")
+    unknown = sorted(set(headers) - set(HEADERS))
+    if unknown:
+        raise ValueError(f"产品目录包含未知表头: {' | '.join(unknown)}")
+    missing = sorted(REQUIRED_HEADERS - set(headers))
+    if missing:
+        raise ValueError(f"产品目录缺少必填表头: {' | '.join(missing)}")
+
+
 def parse_catalog_file(
     filename: str, payload: bytes, max_bytes: int, max_rows: int
 ) -> tuple[list[CatalogRow], list[CatalogImportIssue]]:
@@ -62,8 +78,7 @@ def parse_catalog_file(
         records = [dict(zip(headers, values, strict=False)) for values in raw[1:]]
     else:
         raise ValueError("只支持 .csv 和 .xlsx 产品目录")
-    if headers != list(HEADERS):
-        raise ValueError(f"产品目录表头必须是: {' | '.join(HEADERS)}")
+    validate_catalog_headers(headers)
     if len(records) > max_rows:
         raise ValueError("产品目录行数超过上限")
     rows: list[CatalogRow] = []
@@ -80,16 +95,46 @@ def parse_catalog_file(
     return rows, issues
 
 
-def build_catalog_template() -> bytes:
+def _add_guidance(workbook: Workbook, rows: list[tuple[str, str]]) -> None:
+    guide = workbook.create_sheet("说明")
+    guide.append(["字段", "填写说明"])
+    for field, message in rows:
+        guide.append([field, message])
+
+
+def _build_template(headers: tuple[str, ...], sample: tuple[str, ...]) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "产品目录"
-    sheet.append(HEADERS)
-    sheet.append([
-        "HD-PINK-01", "粉色吹风机", "便携吹风机", "ORIGO", "HD01", "粉色",
-        '{"voltage":"220V"}', "便携", "禁止编造功率", "PINK-DRYER",
-        "HD-PINK-01__01.png", "禁止编造未提供参数",
-    ])
+    sheet.append(headers)
+    sheet.append(sample)
+    _add_guidance(
+        workbook,
+        [
+            ("SKU", "必填；每个产品的唯一编号"),
+            ("产品名称", "必填；系列留空时自动使用产品名称"),
+            ("图片", "填写 ZIP 内文件名或公开 HTTPS 地址；文件名需同时上传 ZIP"),
+            ("规格JSON", "可选；留空按空规格处理"),
+        ],
+    )
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
+
+
+def build_simple_catalog_template() -> bytes:
+    return _build_template(
+        SIMPLE_HEADERS,
+        ("HD-PINK-01", "粉色吹风机", "HD-PINK-01__01.png"),
+    )
+
+
+def build_catalog_template() -> bytes:
+    return _build_template(
+        HEADERS,
+        (
+            "HD-PINK-01", "粉色吹风机", "便携吹风机", "ORIGO", "HD01",
+            "粉色", '{"voltage":"220V"}', "便携", "禁止编造功率",
+            "PINK-DRYER", "HD-PINK-01__01.png", "禁止编造未提供参数",
+        ),
+    )

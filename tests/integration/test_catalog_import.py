@@ -43,6 +43,26 @@ def test_catalog_import_creates_valid_rows_and_reports_invalid_rows(local_system
     assert len(services.products.image_paths(str(product["id"]))) == 1
 
 
+def test_minimal_catalog_with_image_zip_imports_ready_product(local_system) -> None:
+    payload = (
+        "SKU,产品名称,图片\n"
+        "HD-PINK-01,粉色吹风机,HD-PINK-01__01.png\n"
+    ).encode("utf-8-sig")
+    image_zip = make_image_zip({"HD-PINK-01__01.png": png_bytes()})
+
+    report = local_system.services.catalog_importer.import_files(
+        "catalog.csv", payload, image_zip
+    )
+
+    assert report.created == 1
+    assert report.missing_images == 0
+    product = local_system.services.products.find_by_identifier("HD-PINK-01")
+    assert product is not None
+    assert len(
+        local_system.services.products.image_paths(str(product["id"]))
+    ) == 1
+
+
 def test_reimport_updates_same_product_without_duplicate_image(local_system) -> None:
     catalog = one_row_catalog("HD-PINK-01")
     images = make_image_zip({"HD-PINK-01.png": png_bytes()})

@@ -1,9 +1,11 @@
 from io import BytesIO
 
-from openpyxl import load_workbook
+import pytest
+from openpyxl import Workbook, load_workbook
 
 from video_director.importers.catalog_files import (
     build_catalog_template,
+    build_simple_catalog_template,
     parse_catalog_file,
 )
 
@@ -40,3 +42,72 @@ def test_xlsx_template_contains_exact_headers() -> None:
         "图片",
         "产品备注",
     ]
+
+
+def test_minimal_csv_defaults_optional_catalog_fields() -> None:
+    payload = (
+        "产品名称,图片,SKU\n"
+        "粉色吹风机,HD-PINK-01__01.png,HD-PINK-01\n"
+    ).encode("utf-8-sig")
+
+    rows, issues = parse_catalog_file("catalog.csv", payload, 20_000_000, 2000)
+
+    assert issues == []
+    assert rows[0].sku == "HD-PINK-01"
+    assert rows[0].family_name == "粉色吹风机"
+    assert rows[0].variant_attributes == {}
+    assert rows[0].image_refs == ["HD-PINK-01__01.png"]
+
+
+def test_minimal_xlsx_catalog_parses() -> None:
+    workbook = Workbook()
+    workbook.active.append(["SKU", "产品名称", "图片"])
+    workbook.active.append(["HD-PINK-01", "粉色吹风机", "HD-PINK-01__01.png"])
+    output = BytesIO()
+    workbook.save(output)
+
+    rows, issues = parse_catalog_file(
+        "catalog.xlsx", output.getvalue(), 20_000_000, 2000
+    )
+
+    assert issues == []
+    assert rows[0].family_name == "粉色吹风机"
+    assert rows[0].variant_attributes == {}
+
+
+@pytest.mark.parametrize(
+    ("header", "message"),
+    [
+        ("SKU,图片", "缺少必填表头"),
+        ("SKU,产品名称,图像", "未知表头"),
+        ("SKU,产品名称,", "空白表头"),
+        ("SKU,产品名称,SKU", "重复表头"),
+    ],
+)
+def test_catalog_rejects_unsafe_header_contract(
+    header: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        parse_catalog_file(
+            "catalog.csv",
+            f"{header}\nHD-PINK-01,粉色吹风机,image.png\n".encode(
+                "utf-8-sig"
+            ),
+            20_000_000,
+            2000,
+        )
+
+
+def test_simple_template_is_directly_uploadable() -> None:
+    payload = build_simple_catalog_template()
+    workbook = load_workbook(BytesIO(payload), read_only=True)
+
+    assert [cell.value for cell in next(workbook.active.iter_rows())] == [
+        "SKU",
+        "产品名称",
+        "图片",
+    ]
+    assert workbook.sheetnames == ["产品目录", "说明"]
+    rows, issues = parse_catalog_file("catalog.xlsx", payload, 20_000_000, 2000)
+    assert len(rows) == 1
+    assert issues == []

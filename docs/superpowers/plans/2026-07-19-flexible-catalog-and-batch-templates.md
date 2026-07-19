@@ -238,7 +238,7 @@ PYTHONPATH=src /Users/juzhi/Documents/ai视频/.venv/bin/pytest \
   tests/unit/test_catalog_files.py \
   tests/integration/test_catalog_import.py \
   tests/unit/test_catalog_schema.py \
-  tests/unit/test_catalog_domain.py -q
+  tests/unit/test_catalog.py -q
 PYTHONPATH=src /Users/juzhi/Documents/ai视频/.venv/bin/ruff check \
   src/video_director/importers/catalog_files.py \
   src/video_director/importers/__init__.py \
