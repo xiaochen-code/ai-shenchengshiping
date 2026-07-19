@@ -24,6 +24,13 @@ class BatchParseIssue(BaseModel):
     message: str
 
 
+class SourceChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_locator: str
+    text: str = Field(min_length=1)
+
+
 class MatchCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
