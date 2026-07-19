@@ -8,6 +8,18 @@ from video_director.repos import now
 
 
 class BatchRepository:
+    TRANSITIONS = {
+        "draft": {"parsing", "review_required", "ready"},
+        "parsing": {"review_required", "ready", "failed"},
+        "review_required": {"ready", "running"},
+        "ready": {"running"},
+        "running": {"paused", "completed", "partially_failed", "failed"},
+        "paused": {"running"},
+        "completed": set(),
+        "partially_failed": set(),
+        "failed": set(),
+    }
+
     def __init__(self, db: Database) -> None:
         self.db = db
 
@@ -161,5 +173,65 @@ class BatchRepository:
                     invalid,
                     now(),
                     batch_id,
+                ),
+            )
+
+    def select_items(self, batch_id: str, item_ids: list[str]) -> None:
+        if not item_ids:
+            raise ValueError("at least one batch item must be selected")
+        placeholders = ",".join("?" for _ in item_ids)
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                f"""SELECT id FROM batch_items WHERE batch_id=? AND id IN ({placeholders})
+                    AND match_status IN ('ready','matched_auto')""",
+                (batch_id, *item_ids),
+            ).fetchall()
+            if {str(row["id"]) for row in rows} != set(item_ids):
+                raise ValueError("selection contains an ineligible batch item")
+            connection.execute(
+                "UPDATE batch_items SET selected=0 WHERE batch_id=? AND run_id IS NULL",
+                (batch_id,),
+            )
+            connection.execute(
+                f"UPDATE batch_items SET selected=1 WHERE batch_id=? AND id IN ({placeholders})",
+                (batch_id, *item_ids),
+            )
+
+    def bind_run(self, item_id: str, run_id: str) -> bool:
+        with self.db.transaction() as connection:
+            existing = connection.execute(
+                "SELECT run_id FROM batch_items WHERE id=?", (item_id,)
+            ).fetchone()
+            if existing is None:
+                raise ValueError("batch item not found")
+            if existing["run_id"] is not None:
+                return False
+            changed = connection.execute(
+                """UPDATE batch_items SET run_id=?,generation_status='queued',updated_at=?
+                   WHERE id=? AND run_id IS NULL""",
+                (run_id, now(), item_id),
+            ).rowcount
+        return changed == 1
+
+    def set_batch_state(self, batch_id: str, state: str) -> None:
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT status FROM batches WHERE id=?", (batch_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("batch not found")
+            current = str(row["status"])
+            if state not in self.TRANSITIONS.get(current, set()):
+                raise ValueError(f"illegal batch state transition: {current} -> {state}")
+            timestamp = now()
+            connection.execute(
+                """UPDATE batches SET status=?,
+                   started_at=CASE WHEN ?='running' AND started_at IS NULL THEN ? ELSE started_at END,
+                   paused_at=CASE WHEN ?='paused' THEN ? WHEN ?='running' THEN NULL ELSE paused_at END,
+                   completed_at=CASE WHEN ? IN ('completed','partially_failed','failed') THEN ? ELSE completed_at END,
+                   updated_at=? WHERE id=?""",
+                (
+                    state, state, timestamp, state, timestamp, state,
+                    state, timestamp, timestamp, batch_id,
                 ),
             )

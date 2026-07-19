@@ -109,10 +109,39 @@ class Database:
             "ON product_images(product_id,sha256)"
         )
 
+    def _migrate_batch_orchestration(self, connection: sqlite3.Connection) -> None:
+        batch_additions = {
+            "estimated_cost_per_item": "REAL NOT NULL DEFAULT 0",
+            "estimated_total_cost": "REAL NOT NULL DEFAULT 0",
+            "budget_limit": "REAL",
+            "concurrency_limit": "INTEGER NOT NULL DEFAULT 2",
+            "started_at": "TEXT",
+            "paused_at": "TEXT",
+            "completed_at": "TEXT",
+        }
+        item_additions = {
+            "selected": "INTEGER NOT NULL DEFAULT 0",
+            "generation_status": "TEXT NOT NULL DEFAULT 'not_started'",
+            "run_id": "TEXT REFERENCES runs(id)",
+            "generation_error_code": "TEXT",
+            "generation_error_message": "TEXT",
+        }
+        for name, declaration in batch_additions.items():
+            if name not in self._columns(connection, "batches"):
+                connection.execute(f"ALTER TABLE batches ADD COLUMN {name} {declaration}")
+        for name, declaration in item_additions.items():
+            if name not in self._columns(connection, "batch_items"):
+                connection.execute(f"ALTER TABLE batch_items ADD COLUMN {name} {declaration}")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_batch_items_run_id "
+            "ON batch_items(run_id) WHERE run_id IS NOT NULL"
+        )
+
     def migrate(self) -> None:
         with self.connect() as connection:
             connection.executescript(
                 Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
             )
             self._migrate_product_catalog(connection)
+            self._migrate_batch_orchestration(connection)
             connection.commit()

@@ -1,0 +1,38 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from video_director.batch_repos import BatchRepository
+from video_director.batches import NormalizedBrief
+from video_director.db import Database
+
+
+def test_batch_run_binding_is_unique_and_idempotent(tmp_path: Path) -> None:
+    database = Database(tmp_path / "app.db")
+    database.migrate()
+    database.migrate()
+    batches = BatchRepository(database)
+    batch_id = batches.create("brief.csv", "hash", "csv")
+    first = batches.add_item(batch_id, NormalizedBrief(source_locator="row:2", source_excerpt="one", raw_fields={}))
+    second = batches.add_item(batch_id, NormalizedBrief(source_locator="row:3", source_excerpt="two", raw_fields={}))
+    with database.transaction() as connection:
+        connection.execute("UPDATE batch_items SET match_status='ready' WHERE batch_id=?", (batch_id,))
+        connection.execute("INSERT INTO product_families(id,name,name_normalized,created_at,updated_at) VALUES('family','Product','PRODUCT','now','now')")
+        connection.execute("INSERT INTO products(id,family_id,name,created_at,updated_at) VALUES('product','family','Product','now','now')")
+        connection.execute("INSERT INTO runs(id,product_id,product_snapshot_json,status,current_stage,created_at) VALUES('run-1','product','{}','queued','prepare_input','now')")
+    batches.select_items(batch_id, [first, second])
+    assert batches.bind_run(first, "run-1") is True
+    assert batches.bind_run(first, "run-1") is False
+    with pytest.raises(sqlite3.IntegrityError):
+        batches.bind_run(second, "run-1")
+    assert batches.get_item(first)["generation_status"] == "queued"
+
+
+def test_batch_state_rejects_illegal_transition(tmp_path: Path) -> None:
+    database = Database(tmp_path / "app.db")
+    database.migrate()
+    batches = BatchRepository(database)
+    batch_id = batches.create("brief.csv", "hash", "csv")
+    with pytest.raises(ValueError, match="illegal batch state"):
+        batches.set_batch_state(batch_id, "completed")

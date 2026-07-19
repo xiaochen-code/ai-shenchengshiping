@@ -123,6 +123,13 @@ CREATE TABLE IF NOT EXISTS batches (
     review_required_count INTEGER NOT NULL DEFAULT 0,
     unmatched_count INTEGER NOT NULL DEFAULT 0,
     invalid_count INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_per_item REAL NOT NULL DEFAULT 0,
+    estimated_total_cost REAL NOT NULL DEFAULT 0,
+    budget_limit REAL,
+    concurrency_limit INTEGER NOT NULL DEFAULT 2,
+    started_at TEXT,
+    paused_at TEXT,
+    completed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -144,6 +151,11 @@ CREATE TABLE IF NOT EXISTS batch_items (
     reviewed_by TEXT,
     review_reason TEXT,
     reviewed_at TEXT,
+    selected INTEGER NOT NULL DEFAULT 0,
+    generation_status TEXT NOT NULL DEFAULT 'not_started',
+    run_id TEXT UNIQUE REFERENCES runs(id),
+    generation_error_code TEXT,
+    generation_error_message TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(batch_id, source_locator, content_sha256)
