@@ -96,3 +96,65 @@ class BatchRepository:
         if row is None:
             raise ValueError("batch item not found")
         return dict(row)
+
+    def get(self, batch_id: str) -> dict[str, object]:
+        with self.db.connect() as connection:
+            row = connection.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+        if row is None:
+            raise ValueError("batch not found")
+        return dict(row)
+
+    def list_items(self, batch_id: str) -> list[dict[str, object]]:
+        with self.db.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM batch_items WHERE batch_id=? ORDER BY rowid", (batch_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def add_issue(self, batch_id: str, source_locator: str, message: str) -> str:
+        item_id = str(uuid.uuid4())
+        timestamp = now()
+        content_hash = hashlib.sha256(message.encode("utf-8")).hexdigest()
+        with self.db.transaction() as connection:
+            connection.execute(
+                """INSERT INTO batch_items(
+                   id,batch_id,source_locator,source_excerpt,raw_fields_json,
+                   normalized_json,content_sha256,parse_status,match_status,
+                   match_reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    item_id, batch_id, source_locator, message, "{}", "{}", content_hash,
+                    "invalid", "invalid", message, timestamp, timestamp,
+                ),
+            )
+        return item_id
+
+    def recompute_counts(self, batch_id: str) -> None:
+        with self.db.transaction() as connection:
+            counts = connection.execute(
+                """SELECT COUNT(*) AS total,
+                   SUM(match_status='matched_auto') AS automatic,
+                   SUM(match_status IN ('review_required','ready')) AS review_count,
+                   SUM(match_status='unmatched') AS unmatched,
+                   SUM(match_status='invalid') AS invalid
+                   FROM batch_items WHERE batch_id=?""",
+                (batch_id,),
+            ).fetchone()
+            review_count = int(counts["review_count"] or 0)
+            unmatched = int(counts["unmatched"] or 0)
+            invalid = int(counts["invalid"] or 0)
+            status = "review_required" if review_count or unmatched or invalid else "ready"
+            connection.execute(
+                """UPDATE batches SET status=?,total_items=?,matched_auto_count=?,
+                   review_required_count=?,unmatched_count=?,invalid_count=?,updated_at=?
+                   WHERE id=?""",
+                (
+                    status,
+                    int(counts["total"] or 0),
+                    int(counts["automatic"] or 0),
+                    review_count,
+                    unmatched,
+                    invalid,
+                    now(),
+                    batch_id,
+                ),
+            )

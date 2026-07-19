@@ -1,5 +1,6 @@
 import json
 import unicodedata
+from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,6 +29,52 @@ class EvidenceReviewer(Protocol):
     def review(
         self, brief: NormalizedBrief, candidates: list[dict[str, object]]
     ) -> EvidenceReview: ...
+
+
+class StructuredProvider(Protocol):
+    def structured(
+        self,
+        schema_type: type[BaseModel],
+        instructions: str,
+        text: str,
+        image_paths: list[Path],
+    ) -> BaseModel: ...
+
+
+class LlmEvidenceReviewer:
+    def __init__(self, provider: StructuredProvider) -> None:
+        self.provider = provider
+
+    def review(
+        self, brief: NormalizedBrief, candidates: list[dict[str, object]]
+    ) -> EvidenceReview:
+        candidate_evidence = [
+            {
+                "product_id": candidate["id"],
+                "sku": candidate["sku"],
+                "name": candidate["name"],
+                "brand": candidate["family_brand"],
+                "model_number": candidate["model_number"],
+                "color": candidate["color"],
+                "variant_attributes": json.loads(
+                    str(candidate["variant_attributes_json"])
+                ),
+            }
+            for candidate in candidates[:5]
+        ]
+        result = self.provider.structured(
+            EvidenceReview,
+            "只比较给定候选与原始证据。不得返回候选外产品，score 必须在 0 到 1。",
+            json.dumps(
+                {"brief": brief.model_dump(), "candidates": candidate_evidence},
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+            [],
+        )
+        if not isinstance(result, EvidenceReview):
+            raise ValueError("evidence reviewer returned an invalid schema")
+        return result
 
 
 class SearchIndex(Protocol):

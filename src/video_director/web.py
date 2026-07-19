@@ -4,13 +4,19 @@ from typing import Annotated
 from uuid import uuid4
 
 import httpx
+from qdrant_client import QdrantClient
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.catalog_images import SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
+from video_director.batch_repos import BatchRepository
+from video_director.batch_service import BatchService
+from video_director.brief_parser import BriefParser
 from video_director.importers.catalog_files import build_catalog_template
+from video_director.product_index import ProductVectorIndex, QdrantTransport
+from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -82,6 +88,8 @@ class Services:
     product_service: ProductService
     worker: Worker
     catalog_importer: CatalogImporter
+    batches: BatchRepository
+    batch_service: BatchService
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -133,6 +141,23 @@ def build_services(
         settings.catalog_image_timeout_seconds,
         settings.catalog_image_max_redirects,
     )
+    batches = BatchRepository(db)
+    qdrant_client = QdrantClient(
+        url=settings.qdrant_url,
+        api_key=settings.qdrant_api_key.get_secret_value() or None,
+        timeout=settings.qdrant_timeout_seconds,
+        check_compatibility=False,
+    )
+    product_index = ProductVectorIndex(
+        products,
+        openai,
+        QdrantTransport(qdrant_client, settings.qdrant_collection),
+        settings.embedding_vector_size,
+    )
+    matcher = ProductMatcher(products, product_index, LlmEvidenceReviewer(openai))
+    brief_parser = BriefParser(
+        openai, settings.batch_parse_max_retries, settings.batch_max_items
+    )
     return Services(
         settings=settings,
         db=db,
@@ -144,6 +169,14 @@ def build_services(
         product_service=ProductService(products, openai),
         worker=Worker(runs, handlers.mapping(), store, settings.worker_lease_seconds),
         catalog_importer=CatalogImporter(products, store, settings, image_fetcher),
+        batches=batches,
+        batch_service=BatchService(
+            batches,
+            matcher,
+            brief_parser,
+            settings.batch_document_max_bytes,
+            settings.batch_max_items,
+        ),
     )
 
 
