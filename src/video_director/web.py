@@ -184,7 +184,13 @@ def build_services(
         artifacts=artifacts,
         attempts=attempts,
         product_service=ProductService(products, openai),
-        worker=Worker(runs, handlers.mapping(), store, settings.worker_lease_seconds),
+        worker=Worker(
+            runs,
+            handlers.mapping(),
+            store,
+            settings.worker_lease_seconds,
+            batch_scheduler,
+        ),
         catalog_importer=CatalogImporter(products, store, settings, image_fetcher),
         batches=batches,
         batch_service=BatchService(

@@ -34,14 +34,19 @@ class Worker:
         handlers: dict[str, Callable[[str], None]],
         store,
         lease_seconds: int = 1200,
+        batch_scheduler=None,
     ) -> None:
         self.runs = runs
         self.handlers = handlers
         self.store = store
         self.lease_seconds = lease_seconds
+        self.batch_scheduler = batch_scheduler
         self.owner = f"{socket.gethostname()}-{uuid.uuid4()}"
 
     def run_once(self) -> bool:
+        if self.batch_scheduler is not None:
+            self.batch_scheduler.reconcile()
+            self.batch_scheduler.tick()
         claimed = self.runs.claim_next(self.owner, self.lease_seconds)
         if claimed is None:
             return False
