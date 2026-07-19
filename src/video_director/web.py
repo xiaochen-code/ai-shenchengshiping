@@ -3,11 +3,13 @@ from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
+import httpx
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from video_director.catalog_images import validate_image
+from video_director.catalog_images import SafeImageFetcher, validate_image
+from video_director.catalog_import import CatalogImporter
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -78,6 +80,7 @@ class Services:
     attempts: ApiAttemptRepository
     product_service: ProductService
     worker: Worker
+    catalog_importer: CatalogImporter
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -119,6 +122,16 @@ def build_services(
         MediaValidator(),
         settings,
     )
+    image_fetcher = SafeImageFetcher(
+        httpx.Client(
+            follow_redirects=False,
+            trust_env=False,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        ),
+        settings.catalog_image_max_bytes,
+        settings.catalog_image_timeout_seconds,
+        settings.catalog_image_max_redirects,
+    )
     return Services(
         settings=settings,
         db=db,
@@ -129,6 +142,7 @@ def build_services(
         attempts=attempts,
         product_service=ProductService(products, openai),
         worker=Worker(runs, handlers.mapping(), store, settings.worker_lease_seconds),
+        catalog_importer=CatalogImporter(products, store, settings, image_fetcher),
     )
 
 
