@@ -38,8 +38,80 @@ class Database:
         finally:
             connection.close()
 
+    def _columns(self, connection: sqlite3.Connection, table: str) -> set[str]:
+        return {
+            str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")
+        }
+
+    def _migrate_product_catalog(self, connection: sqlite3.Connection) -> None:
+        additions = {
+            "family_id": "TEXT REFERENCES product_families(id)",
+            "sku": "TEXT",
+            "sku_normalized": "TEXT",
+            "model_number": "TEXT NOT NULL DEFAULT ''",
+            "color": "TEXT NOT NULL DEFAULT ''",
+            "variant_attributes_json": "TEXT NOT NULL DEFAULT '{}'",
+        }
+        columns = self._columns(connection, "products")
+        for name, declaration in additions.items():
+            if name not in columns:
+                connection.execute(
+                    f"ALTER TABLE products ADD COLUMN {name} {declaration}"
+                )
+
+        rows = connection.execute(
+            "SELECT id,name,created_at,updated_at FROM products "
+            "WHERE family_id IS NULL"
+        ).fetchall()
+        for row in rows:
+            normalized = " ".join(str(row["name"]).strip().upper().split())
+            family = connection.execute(
+                "SELECT id FROM product_families "
+                "WHERE name_normalized=? AND brand_normalized=''",
+                (normalized,),
+            ).fetchone()
+            if family is None:
+                family_id = f"legacy-{row['id']}"
+                connection.execute(
+                    """INSERT INTO product_families(
+                       id,name,name_normalized,brand,brand_normalized,
+                       created_at,updated_at
+                       ) VALUES(?,?,?,?,?,?,?)""",
+                    (
+                        family_id,
+                        row["name"],
+                        normalized,
+                        "",
+                        "",
+                        row["created_at"],
+                        row["updated_at"],
+                    ),
+                )
+            else:
+                family_id = str(family["id"])
+            connection.execute(
+                "UPDATE products SET family_id=? WHERE id=?",
+                (family_id, row["id"]),
+            )
+
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_products_sku_normalized "
+            "ON products(sku_normalized) WHERE sku_normalized IS NOT NULL"
+        )
+        connection.execute(
+            """DELETE FROM product_images WHERE rowid NOT IN (
+               SELECT MIN(rowid) FROM product_images GROUP BY product_id,sha256
+               )"""
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_product_images_product_sha "
+            "ON product_images(product_id,sha256)"
+        )
+
     def migrate(self) -> None:
         with self.connect() as connection:
             connection.executescript(
                 Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
             )
+            self._migrate_product_catalog(connection)
+            connection.commit()

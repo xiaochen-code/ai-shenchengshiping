@@ -1,12 +1,40 @@
-CREATE TABLE IF NOT EXISTS products (
+CREATE TABLE IF NOT EXISTS product_families (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    name_normalized TEXT NOT NULL,
+    brand TEXT NOT NULL DEFAULT '',
+    brand_normalized TEXT NOT NULL DEFAULT '',
+    shared_notes TEXT NOT NULL DEFAULT '',
+    shared_selling_points_json TEXT NOT NULL DEFAULT '[]',
+    shared_forbidden_claims_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(name_normalized, brand_normalized)
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY,
+    family_id TEXT REFERENCES product_families(id),
+    name TEXT NOT NULL,
+    sku TEXT,
+    sku_normalized TEXT,
+    model_number TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    variant_attributes_json TEXT NOT NULL DEFAULT '{}',
     user_notes TEXT NOT NULL DEFAULT '',
     analysis_json TEXT,
     analysis_status TEXT NOT NULL DEFAULT 'draft',
     confirmed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS product_aliases (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES products(id),
+    alias TEXT NOT NULL,
+    alias_normalized TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS product_images (
