@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     batch_document_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
     batch_max_items: int = Field(default=200, ge=1, le=200)
     batch_parse_max_retries: int = Field(default=2, ge=0, le=5)
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: SecretStr = SecretStr("")
+    qdrant_collection: str = "video_director_products"
+    qdrant_timeout_seconds: int = Field(default=10, ge=1, le=120)
+    embedding_model: str = "text-embedding-3-small"
+    embedding_vector_size: int = Field(default=1536, ge=3, le=4096)
 
     @classmethod
     def load(cls) -> "Settings":

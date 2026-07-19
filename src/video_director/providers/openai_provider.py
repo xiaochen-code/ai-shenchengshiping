@@ -76,6 +76,26 @@ class OpenAIProvider:
             return cast(SchemaT, normalize_storyboard(cast(StoryboardDraft, response.output_parsed)))
         return response.output_parsed
 
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts or any(not text.strip() for text in texts):
+            raise ValueError("embedding inputs must be non-empty")
+        try:
+            response = self.client.embeddings.create(
+                input=texts,
+                model=self.settings.embedding_model,
+                dimensions=self.settings.embedding_vector_size,
+                encoding_format="float",
+            )
+        except TRANSIENT_ERRORS as error:
+            raise TransientProviderError(str(error)) from error
+        ordered = sorted(response.data, key=lambda item: item.index)
+        vectors = [list(item.embedding) for item in ordered]
+        if len(vectors) != len(texts) or any(
+            len(vector) != self.settings.embedding_vector_size for vector in vectors
+        ):
+            raise ValueError("embedding provider returned an invalid vector shape")
+        return vectors
+
     @staticmethod
     def _select_paths(paths: list[Path], limit: int) -> list[Path]:
         if len(paths) <= limit:

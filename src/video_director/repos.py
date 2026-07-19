@@ -202,6 +202,32 @@ class ProductRepository:
                 row = connection.execute("SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=?", (key,)).fetchone()
         return dict(row) if row is not None else None
 
+    def index_records(self) -> list[dict[str, object]]:
+        with self.db.connect() as connection:
+            products = connection.execute(
+                """SELECT p.*,f.name AS family_name,f.brand AS family_brand,
+                   f.shared_selling_points_json,f.shared_forbidden_claims_json
+                   FROM products p JOIN product_families f ON f.id=p.family_id
+                   WHERE p.analysis_status='confirmed' AND p.sku_normalized IS NOT NULL
+                   ORDER BY p.id"""
+            ).fetchall()
+            result: list[dict[str, object]] = []
+            for product in products:
+                record = dict(product)
+                aliases = connection.execute(
+                    "SELECT alias FROM product_aliases WHERE product_id=? ORDER BY alias_normalized",
+                    (product["id"],),
+                ).fetchall()
+                record["aliases"] = [str(alias["alias"]) for alias in aliases]
+                result.append(record)
+        return result
+
+    def index_record(self, product_id: str) -> dict[str, object] | None:
+        return next(
+            (record for record in self.index_records() if record["id"] == product_id),
+            None,
+        )
+
     def add_image(
         self,
         product_id: str,
