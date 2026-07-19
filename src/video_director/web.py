@@ -11,9 +11,11 @@ from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from video_director.batch_budget import BatchBudgetService
 from video_director.catalog_images import SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
 from video_director.batch_repos import BatchRepository
+from video_director.batch_scheduler import BatchScheduler
 from video_director.batch_service import BatchService
 from video_director.brief_parser import BriefParser
 from video_director.importers.catalog_files import build_catalog_template
@@ -93,6 +95,8 @@ class Services:
     catalog_importer: CatalogImporter
     batches: BatchRepository
     batch_service: BatchService
+    batch_budget: BatchBudgetService
+    batch_scheduler: BatchScheduler
     product_index: ProductVectorIndex
 
 
@@ -162,6 +166,13 @@ def build_services(
     brief_parser = BriefParser(
         openai, settings.batch_parse_max_retries, settings.batch_max_items
     )
+    batch_budget = BatchBudgetService(db, batches, settings)
+    batch_scheduler = BatchScheduler(
+        db,
+        products,
+        runs,
+        settings.global_batch_concurrency,
+    )
     return Services(
         settings=settings,
         db=db,
@@ -181,6 +192,8 @@ def build_services(
             settings.batch_document_max_bytes,
             settings.batch_max_items,
         ),
+        batch_budget=batch_budget,
+        batch_scheduler=batch_scheduler,
         product_index=product_index,
     )
 

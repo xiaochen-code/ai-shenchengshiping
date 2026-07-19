@@ -350,13 +350,24 @@ class ProductRepository:
             )
 
     def snapshot(self, product_id: str) -> dict[str, object]:
-        product = self.get(product_id)
+        with self.db.connect() as connection:
+            return self.snapshot_in_transaction(connection, product_id)
+
+    def snapshot_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        product_id: str,
+    ) -> dict[str, object]:
+        product = connection.execute(
+            "SELECT * FROM products WHERE id=?", (product_id,)
+        ).fetchone()
+        if product is None:
+            raise ValueError("product not found")
         if product["analysis_status"] != "confirmed":
             raise ValueError("product is not confirmed")
-        with self.db.connect() as connection:
-            family = connection.execute(
-                "SELECT * FROM product_families WHERE id=?", (product["family_id"],)
-            ).fetchone()
+        family = connection.execute(
+            "SELECT * FROM product_families WHERE id=?", (product["family_id"],)
+        ).fetchone()
         if family is None:
             raise ValueError("product family not found")
         return {
@@ -389,33 +400,46 @@ class RunRepository:
         snapshot: dict[str, object],
         creative_request: str,
     ) -> str:
-        run_id = str(uuid.uuid4())
-        timestamp = now()
         with self.db.transaction() as connection:
+            return self.create_in_transaction(
+                connection,
+                product_id,
+                snapshot,
+                creative_request,
+            )
+
+    def create_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        product_id: str,
+        snapshot: dict[str, object],
+        creative_request: str,
+    ) -> str:
+        run_id = str(uuid.uuid4())
+        connection.execute(
+            """INSERT INTO runs(
+               id,product_id,product_snapshot_json,creative_request,status,
+               current_stage,created_at) VALUES(?,?,?,?,?,?,?)""",
+            (
+                run_id,
+                product_id,
+                json.dumps(snapshot, ensure_ascii=False),
+                creative_request.strip(),
+                "queued",
+                STAGES[0],
+                now(),
+            ),
+        )
+        for index, stage in enumerate(STAGES):
             connection.execute(
-                """INSERT INTO runs(
-                   id,product_id,product_snapshot_json,creative_request,status,
-                   current_stage,created_at) VALUES(?,?,?,?,?,?,?)""",
+                "INSERT INTO stages(id,run_id,stage_name,status) VALUES(?,?,?,?)",
                 (
+                    str(uuid.uuid4()),
                     run_id,
-                    product_id,
-                    json.dumps(snapshot, ensure_ascii=False),
-                    creative_request.strip(),
-                    "queued",
-                    STAGES[0],
-                    timestamp,
+                    stage,
+                    "pending" if index == 0 else "waiting",
                 ),
             )
-            for index, stage in enumerate(STAGES):
-                connection.execute(
-                    "INSERT INTO stages(id,run_id,stage_name,status) VALUES(?,?,?,?)",
-                    (
-                        str(uuid.uuid4()),
-                        run_id,
-                        stage,
-                        "pending" if index == 0 else "waiting",
-                    ),
-                )
         return run_id
 
     def get(self, run_id: str) -> dict[str, object]:
