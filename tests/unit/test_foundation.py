@@ -39,23 +39,27 @@ def test_public_config_never_contains_secrets(tmp_path: Path) -> None:
     assert "ark-secret" not in rendered
 
 
-def test_default_profile_uses_one_reference_and_stays_at_seven_yuan(tmp_path: Path) -> None:
+def test_default_profile_uses_recent_average_and_stays_below_five_yuan(
+    tmp_path: Path,
+) -> None:
     low_cost = settings(tmp_path)
     low_cost.assert_budget_profile()
     assert low_cost.openai_board_use_reference_images is True
-    assert low_cost.openai_cost_allowance_cny == 1.25
-    assert low_cost.estimated_run_cost_cny == 7.0
+    assert low_cost.max_run_cost_cny == 5.0
+    assert low_cost.openai_cost_allowance_cny == 0.36
+    assert low_cost.estimated_seedance_cost_cny == 3.47
+    assert low_cost.estimated_run_cost_cny == 3.83
     breakdown = {item["key"]: item["cost_cny"] for item in low_cost.cost_breakdown_cny}
-    assert sum(breakdown.values()) == pytest.approx(7.0)
+    assert sum(breakdown.values()) == pytest.approx(3.83)
     assert breakdown == {
-        "product_analysis": 0.29,
-        "creative_plan": 0.25,
-        "visual_board": 0.29,
-        "storyboard": 0.42,
-        "seedance_video": 5.75,
+        "product_analysis": 0.08,
+        "creative_plan": 0.07,
+        "visual_board": 0.08,
+        "storyboard": 0.13,
+        "seedance_video": 3.47,
         "local_processing": 0.0,
     }
-    assert low_cost.stage_costs_cny["submit_seedance"] == 5.75
+    assert low_cost.stage_costs_cny["submit_seedance"] == 3.47
 
     expensive = Settings(
         data_dir=tmp_path / "other-data",
@@ -64,7 +68,7 @@ def test_default_profile_uses_one_reference_and_stays_at_seven_yuan(tmp_path: Pa
         seedance_model="doubao-seedance-2-0-260128",
         _env_file=None,
     )
-    with pytest.raises(ValueError, match="不满足 7 元预算策略"):
+    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
         expensive.assert_budget_profile()
 
 

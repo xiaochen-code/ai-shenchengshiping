@@ -31,8 +31,8 @@ class Settings(BaseSettings):
     seedance_duration_seconds: int = Field(default=15, ge=4, le=15)
     seedance_reference_image_limit: int = Field(default=2, ge=2, le=9)
     final_duration_seconds: int = 15
-    max_run_cost_cny: float = Field(default=7.0, gt=0)
-    openai_cost_allowance_cny: float = Field(default=1.25, ge=0)
+    max_run_cost_cny: float = Field(default=5.0, gt=0)
+    openai_cost_allowance_cny: float = Field(default=0.36, ge=0)
     worker_lease_seconds: int = Field(default=1200, ge=180)
 
     @classmethod
@@ -43,10 +43,10 @@ class Settings(BaseSettings):
 
     @property
     def estimated_seedance_cost_cny(self) -> float:
-        """Estimate a full 15-second Seedance Mini 480P generation."""
+        """Estimate Seedance from the recent 151,078-token successful-run average."""
 
         return round(
-            250_000 * (self.seedance_duration_seconds / 15) * 23 / 1_000_000,
+            151_078 * (self.seedance_duration_seconds / 15) * 23 / 1_000_000,
             2,
         )
 
@@ -120,12 +120,11 @@ class Settings(BaseSettings):
 
     @property
     def estimated_run_cost_cny(self) -> float:
-        """Conservative end-to-end estimate for the locked low-cost profile.
+        """Recent-average estimate for the locked low-cost profile.
 
-        Seedance Mini 480P is estimated from 250k output tokens for a 15-second
-        clip at the public no-video-input rate of CNY 23 / 1M tokens. OpenAI is
-        separately bounded by low-detail inputs, low-quality image output and a
-        maximum response token count.
+        Seedance Mini 480P is estimated from the 151,078-token average observed
+        across recent successful 15-second runs at the public no-video-input
+        rate of CNY 23 / 1M tokens. OpenAI uses the recent per-run billing average.
         """
         return round(self.estimated_seedance_cost_cny + self.openai_cost_allowance_cny, 2)
 
@@ -142,11 +141,11 @@ class Settings(BaseSettings):
             and self.openai_image_quality == "low"
             and self.openai_board_use_reference_images
             and self.seedance_reference_image_limit == 2
-            and self.openai_cost_allowance_cny >= 1.25
-            and self.max_run_cost_cny <= 7.0
+            and self.openai_cost_allowance_cny >= 0.36
+            and self.max_run_cost_cny <= 5.0
         )
         if not supported:
-            raise ValueError("当前模型或清晰度配置不满足 7 元预算策略")
+            raise ValueError("当前模型或清晰度配置不满足 5 元预算策略")
         if self.estimated_run_cost_cny > self.max_run_cost_cny:
             raise ValueError("预估费用超过任务预算上限")
 

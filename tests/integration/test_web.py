@@ -155,28 +155,51 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     runs = client.get("/runs")
     detail = client.get(f"/runs/{run_id}")
     thumbnail = client.get(f"/products/{product_id}/thumbnail")
+    app_css = client.get("/static/app.css")
     app_js = client.get("/static/app.js")
 
     assert products.status_code == 200
+    assert 'class="cosmic-shell"' in products.text
+    assert 'class="cosmic-nav"' in products.text
+    assert 'class="cosmic-hero"' in products.text
+    assert "让每个 SKU 自动变成短视频" in products.text
+    assert "≤ ¥5" in products.text
+    assert "≤ ¥7" not in products.text
+    assert 'class="sidebar"' not in products.text
     assert "产品资产库" in products.text
     assert 'data-submit-label="正在分析…"' in products.text
-    assert "预估 ¥0.29" in products.text
+    assert "预估 ¥0.08" in products.text
     assert "data-confirm-paid" not in products.text
     assert new_run.status_code == 200
+    assert 'class="cosmic-shell"' in new_run.text
+    assert 'class="cosmic-nav"' in new_run.text
     assert 'data-submit-label="正在生成…"' in new_run.text
     assert "data-confirm-paid" not in new_run.text
-    assert "MVP 全链路费用拆分" in new_run.text
-    assert "Seedance 2.0 Mini 480P" in new_run.text
-    assert "预估 ¥7.00" in new_run.text
+    assert new_run.text.count("预估约 ¥3.83/条") == 1
+    assert "按近期平均用量测算，实际以服务商账单为准" in new_run.text
+    assert "全链路费用拆分" not in new_run.text
+    assert "Seedance 2.0 Mini 480P" not in new_run.text
+    assert "预算上限" not in new_run.text
+    assert "预估 ¥7.00" not in new_run.text
     assert runs.status_code == 200
+    assert 'class="cosmic-shell"' in runs.text
+    assert 'class="cosmic-nav"' in runs.text
     assert "生成任务" in runs.text
     assert detail.status_code == 200
+    assert 'class="cosmic-shell"' in detail.text
+    assert 'class="cosmic-nav"' in detail.text
     assert detail.text.count('class="stage-item') == 10
-    assert "全链路费用拆分" in detail.text
-    assert "GPT 文本/视觉 · 预估 ¥0.25" in detail.text
-    assert "Seedance 15 秒 · 预估 ¥5.75" in detail.text
+    assert detail.text.count("预估约 ¥3.83/条") == 1
+    assert "按近期平均用量测算，实际以服务商账单为准" in detail.text
+    assert "全链路费用拆分" not in detail.text
+    assert "预算上限" not in detail.text
+    assert "GPT 文本/视觉 · 预估" not in detail.text
+    assert "Seedance 15 秒 · 预估" not in detail.text
     assert thumbnail.status_code == 200
     assert thumbnail.headers["content-type"] == "image/png"
+    assert app_css.status_code == 200
+    assert "color-scheme: dark;" in app_css.text
+    assert "--cosmic-glow:" in app_css.text
     assert app_js.status_code == 200
     assert "window.confirm" not in app_js.text
     assert "data-submit-label" in app_js.text

@@ -3,6 +3,34 @@
 {% block content %}
 {% set confirmed_products = products | selectattr('analysis_status', 'equalto', 'confirmed') | list %}
 {% set analyzed_products = products | selectattr('analysis_status', 'equalto', 'analyzed') | list %}
+<section class="cosmic-hero">
+  <div class="cosmic-hero-copy">
+    <span class="eyebrow">AI VIDEO FACTORY</span>
+    <h1>让每个 SKU 自动变成短视频</h1>
+    <p>上传产品图片，锁定产品身份。AI 自动完成创意、画板、连续分镜与 15 秒竖屏成片。</p>
+    <div class="cosmic-hero-actions">
+      <a class="button button-primary button-large" href="/runs/new">
+        <svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5V7Z"/><circle cx="12" cy="12" r="10"/></svg>
+        开始创作
+      </a>
+      <a class="button button-ghost button-large" href="#product-library">查看产品库</a>
+    </div>
+    <ul class="cosmic-hero-facts" aria-label="工作流能力">
+      <li><strong>10</strong><span>自动阶段</span></li>
+      <li><strong>15s</strong><span>竖屏成片</span></li>
+      <li><strong>≤ ¥{{ '%.0f' | format(max_cost_cny) }}</strong><span>预算锁定</span></li>
+    </ul>
+  </div>
+  <div class="cosmic-hero-art" aria-hidden="true">
+    <span class="hero-orbit orbit-one"></span>
+    <span class="hero-orbit orbit-two"></span>
+    <span class="hero-core"><svg viewBox="0 0 64 64"><path d="m25 18 24 14-24 14V18Z"/></svg></span>
+    <span class="hero-particle particle-one"></span>
+    <span class="hero-particle particle-two"></span>
+    <span class="hero-particle particle-three"></span>
+  </div>
+</section>
+
 <header class="page-heading">
   <div>
     <span class="eyebrow">PRODUCT LIBRARY</span>
@@ -60,7 +88,7 @@
   </form>
 </section>
 
-<section class="section-heading">
+<section class="section-heading" id="product-library">
   <div><h2>已有产品</h2><p>先完成 AI 分析和人工确认，再开始视频生成。</p></div>
   <span>{{ products | length }} 个资产</span>
 </section>
