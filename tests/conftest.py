@@ -154,7 +154,12 @@ class LocalSystem:
         return self.seedance.last_request
 
     def create_confirmed_product(self, image_count: int = 1) -> str:
-        product_id = self.services.products.create("Cup", "No unsupported claims")
+        product_id = self.services.products.create(
+            "Cup",
+            "No unsupported claims",
+            sku="TEST-CUP",
+            family_name="Cup",
+        )
         payload = png()
         for index in range(image_count):
             relative = Path("products") / product_id / f"{index}.png"

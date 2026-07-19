@@ -105,7 +105,12 @@ def app_services(tmp_path: Path):
     services = build_services(settings, FakeOpenAI(), FakeSeedance())
 
     def create_confirmed_product(name: str, payloads: list[bytes]) -> str:
-        product_id = services.products.create(name, "No unsupported claims")
+        product_id = services.products.create(
+            name,
+            "No unsupported claims",
+            sku=f"TEST-{name.upper().replace(' ', '-')}",
+            family_name=name,
+        )
         for index, payload in enumerate(payloads):
             relative = Path("products") / product_id / f"{index}.png"
             stored = services.store.atomic_write(relative, payload)
