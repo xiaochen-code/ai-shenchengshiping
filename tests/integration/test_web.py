@@ -137,6 +137,54 @@ def test_product_requires_a_decodable_image(app_services) -> None:
     assert response.status_code == 422
 
 
+def one_row_catalog(sku: str) -> bytes:
+    return (
+        "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"
+        f"{sku},粉色吹风机,便携吹风机,ORIGO,HD01,粉色,{{}},便携,禁止编造功率,PINK-DRYER,,\n"
+    ).encode("utf-8-sig")
+
+
+def test_catalog_import_page_and_template(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    page = client.get("/products/import")
+    template = client.get("/products/import/template.xlsx")
+    assert page.status_code == 200
+    assert "批量导入产品" in page.text
+    assert 'accept=".xlsx,.csv"' in page.text
+    assert 'accept=".zip"' in page.text
+    assert template.status_code == 200
+    assert template.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+def test_manual_product_requires_sku(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    response = client.post(
+        "/products",
+        data={"name": "Pink Dryer", "family_name": "Portable Dryer", "sku": ""},
+        files=[("images", ("product.png", png(), "image/png"))],
+    )
+    assert response.status_code == 422
+
+
+def test_catalog_post_renders_import_summary(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    response = client.post(
+        "/products/import",
+        files={
+            "catalog_file": (
+                "catalog.csv",
+                one_row_catalog("HD-PINK-01"),
+                "text/csv",
+            )
+        },
+    )
+    assert response.status_code == 200
+    assert "缺少图片 1" in response.text
+    assert "HD-PINK-01" in response.text
+
+
 def test_confirmed_product_can_create_fixed_15_second_run(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png()])

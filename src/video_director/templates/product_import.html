@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}批量导入产品 · AI Video Studio{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><span class="eyebrow">PRODUCT IMPORT</span><h1>批量导入产品</h1></div>
+  <a class="button button-secondary" href="/products/import/template.xlsx">下载 XLSX 模板</a>
+</header>
+<section class="panel">
+  <form class="import-grid" method="post" action="/products/import" enctype="multipart/form-data">
+    <label class="upload-zone">
+      <input type="file" name="catalog_file" accept=".xlsx,.csv" required data-file-caption="catalog-caption" data-empty-caption="请选择目录文件">
+      <strong>产品目录（必填）</strong><small id="catalog-caption">请选择目录文件</small>
+    </label>
+    <label class="upload-zone">
+      <input type="file" name="image_zip" accept=".zip" data-file-caption="zip-caption" data-empty-caption="未选择图片 ZIP">
+      <strong>产品图片 ZIP（可选）</strong><small id="zip-caption">未选择图片 ZIP</small>
+    </label>
+    <div class="field-wide import-help">
+      图片命名：&lt;SKU&gt;__&lt;order&gt;.png；目录最大 {{ limits.catalog_document_max_bytes // 1024 // 1024 }} MB，ZIP 最大 {{ limits.catalog_zip_max_bytes // 1024 // 1024 }} MB。文件只保存在本机。
+    </div>
+    <div class="form-actions field-wide">
+      <a class="button button-ghost" href="/products">返回产品库</a>
+      <button class="button button-primary" type="submit">开始导入</button>
+    </div>
+  </form>
+</section>
+{% if report %}
+<section class="import-summary" aria-label="导入结果">
+  <article><strong>{{ report.created }}</strong><span>新增</span></article>
+  <article><strong>{{ report.updated }}</strong><span>更新</span></article>
+  <article><strong>{{ report.missing_images }}</strong><span>缺少图片</span></article>
+  <article><strong>{{ report.invalid }}</strong><span>无效</span></article>
+</section>
+<p class="import-result-copy">新增 {{ report.created }} · 更新 {{ report.updated }} · 缺少图片 {{ report.missing_images }} · 无效 {{ report.invalid }}</p>
+<section class="panel table-scroll">
+  <table class="import-table">
+    <thead><tr><th>源行</th><th>SKU</th><th>状态</th><th>说明</th><th>产品</th></tr></thead>
+    <tbody>{% for item in report.items %}
+      <tr class="{% if item.status == 'invalid' %}row-error{% endif %}">
+        <td>{{ item.source_row }}</td><td>{{ item.sku or '—' }}</td><td>{{ item.status }}</td><td>{{ item.message or '—' }}</td>
+        <td>{% if item.product_id %}<a href="/products#product-{{ item.product_id }}">查看</a>{% else %}—{% endif %}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

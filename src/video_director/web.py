@@ -5,11 +5,12 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.catalog_images import SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
+from video_director.importers.catalog_files import build_catalog_template
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -173,6 +174,44 @@ def products_page(request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/products/import", response_class=HTMLResponse)
+def product_import_page(request: Request) -> HTMLResponse:
+    services: Services = request.app.state.services
+    return templates.TemplateResponse(
+        request, "product_import.html", {"report": None, "limits": services.settings}
+    )
+
+
+@router.get("/products/import/template.xlsx")
+def product_import_template() -> Response:
+    return Response(
+        build_catalog_template(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="product-catalog-template.xlsx"'},
+    )
+
+
+@router.post("/products/import", response_class=HTMLResponse)
+async def import_products(
+    request: Request,
+    catalog_file: Annotated[UploadFile, File()],
+    image_zip: Annotated[UploadFile | None, File()] = None,
+) -> HTMLResponse:
+    catalog_payload = await catalog_file.read()
+    zip_payload = await image_zip.read() if image_zip and image_zip.filename else None
+    try:
+        report = request.app.state.services.catalog_importer.import_files(
+            catalog_file.filename or "catalog.csv", catalog_payload, zip_payload
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return templates.TemplateResponse(
+        request,
+        "product_import.html",
+        {"report": report, "limits": request.app.state.services.settings},
+    )
+
+
 @router.get("/products/{product_id}/thumbnail")
 def product_thumbnail(request: Request, product_id: str) -> FileResponse:
     services: Services = request.app.state.services
@@ -189,11 +228,16 @@ def product_thumbnail(request: Request, product_id: str) -> FileResponse:
 async def create_product(
     request: Request,
     name: Annotated[str, Form()],
+    sku: Annotated[str, Form()],
+    family_name: Annotated[str, Form()],
+    brand: Annotated[str, Form()] = "",
+    model_number: Annotated[str, Form()] = "",
+    color: Annotated[str, Form()] = "",
     user_notes: Annotated[str, Form()] = "",
     images: Annotated[list[UploadFile], File()] = [],
 ) -> RedirectResponse:
-    if not name.strip() or not images:
-        raise HTTPException(422, "产品名称和图片必填")
+    if not name.strip() or not sku.strip() or not family_name.strip() or not images:
+        raise HTTPException(422, "产品名称、SKU、系列和图片必填")
 
     services: Services = request.app.state.services
     decoded: list[tuple[bytes, str, int, int, str]] = []
@@ -202,7 +246,18 @@ async def create_product(
         decoded.append(
             (payload, *decode_image(payload, services.settings.catalog_image_max_bytes))
         )
-    product_id = services.products.create(name.strip(), user_notes)
+    try:
+        product_id = services.products.create(
+            name.strip(),
+            user_notes,
+            sku=sku.strip(),
+            family_name=family_name.strip(),
+            brand=brand.strip(),
+            model_number=model_number.strip(),
+            color=color.strip(),
+        )
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
     for index, (payload, mime, width, height, suffix) in enumerate(decoded):
         relative = Path("products") / product_id / f"{uuid4()}{suffix}"
         stored = services.store.atomic_write(relative, payload)

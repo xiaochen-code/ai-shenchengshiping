@@ -8,6 +8,16 @@ document.querySelectorAll(".file-input").forEach((input) => {
   });
 });
 
+document.querySelectorAll("[data-file-caption]").forEach((input) => {
+  input.addEventListener("change", () => {
+    const caption = document.getElementById(input.dataset.fileCaption);
+    if (!caption) return;
+    caption.textContent = input.files.length
+      ? input.files[0].name
+      : input.dataset.emptyCaption;
+  });
+});
+
 document.querySelectorAll("form[data-submit-label]").forEach((form) => {
   form.addEventListener("submit", (event) => {
     if (form.dataset.submitting === "true") {
