@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     max_run_cost_cny: float = Field(default=5.0, gt=0)
     openai_cost_allowance_cny: float = Field(default=0.36, ge=0)
     worker_lease_seconds: int = Field(default=1200, ge=180)
+    catalog_document_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
+    catalog_import_max_rows: int = Field(default=2000, ge=1, le=10000)
+    catalog_zip_max_bytes: int = Field(default=500 * 1024 * 1024, ge=1024)
+    catalog_unpacked_max_bytes: int = Field(default=1024 * 1024 * 1024, ge=1024)
+    catalog_max_files: int = Field(default=2000, ge=1, le=10000)
+    catalog_image_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
+    catalog_image_timeout_seconds: int = Field(default=15, ge=1, le=120)
+    catalog_image_max_redirects: int = Field(default=3, ge=0, le=5)
 
     @classmethod
     def load(cls) -> "Settings":

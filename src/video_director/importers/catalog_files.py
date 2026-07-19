@@ -1,0 +1,95 @@
+import csv
+import json
+from io import BytesIO, StringIO
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+from pydantic import ValidationError
+
+from video_director.catalog import CatalogImportIssue, CatalogRow
+
+HEADERS = (
+    "SKU", "产品名称", "系列", "品牌", "型号", "颜色", "规格JSON",
+    "系列共用卖点", "系列禁用声明", "别名", "图片", "产品备注",
+)
+
+
+def _split(value: object) -> list[str]:
+    normalized = str(value or "").replace("；", "|").replace(";", "|")
+    return [part.strip() for part in normalized.split("|") if part.strip()]
+
+
+def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
+    attributes = json.loads(str(values.get("规格JSON") or "{}").strip())
+    if not isinstance(attributes, dict) or not all(
+        isinstance(key, str) and isinstance(value, str)
+        for key, value in attributes.items()
+    ):
+        raise ValueError("规格JSON必须是字符串键值对象")
+    return CatalogRow(
+        source_row=source_row,
+        sku=str(values.get("SKU") or "").strip(),
+        product_name=str(values.get("产品名称") or "").strip(),
+        family_name=str(values.get("系列") or values.get("产品名称") or "").strip(),
+        brand=str(values.get("品牌") or "").strip(),
+        model_number=str(values.get("型号") or "").strip(),
+        color=str(values.get("颜色") or "").strip(),
+        variant_attributes=attributes,
+        family_selling_points=_split(values.get("系列共用卖点")),
+        family_forbidden_claims=_split(values.get("系列禁用声明")),
+        aliases=_split(values.get("别名")),
+        image_refs=_split(values.get("图片")),
+        user_notes=str(values.get("产品备注") or "").strip(),
+    )
+
+
+def parse_catalog_file(
+    filename: str, payload: bytes, max_bytes: int, max_rows: int
+) -> tuple[list[CatalogRow], list[CatalogImportIssue]]:
+    if len(payload) > max_bytes:
+        raise ValueError("产品目录文件超过大小上限")
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".csv":
+        reader = csv.DictReader(StringIO(payload.decode("utf-8-sig")))
+        headers = [str(value or "").strip() for value in (reader.fieldnames or [])]
+        records = list(reader)
+    elif suffix == ".xlsx":
+        sheet = load_workbook(BytesIO(payload), read_only=True, data_only=True).active
+        raw = list(sheet.iter_rows(values_only=True))
+        if not raw:
+            raise ValueError("产品目录为空")
+        headers = [str(value or "").strip() for value in raw[0]]
+        records = [dict(zip(headers, values, strict=False)) for values in raw[1:]]
+    else:
+        raise ValueError("只支持 .csv 和 .xlsx 产品目录")
+    if headers != list(HEADERS):
+        raise ValueError(f"产品目录表头必须是: {' | '.join(HEADERS)}")
+    if len(records) > max_rows:
+        raise ValueError("产品目录行数超过上限")
+    rows: list[CatalogRow] = []
+    issues: list[CatalogImportIssue] = []
+    for source_row, values in enumerate(records, 2):
+        try:
+            rows.append(_row(source_row, values))
+        except (ValueError, json.JSONDecodeError, ValidationError) as error:
+            issues.append(
+                CatalogImportIssue(
+                    source_row=source_row, code="invalid_row", message=str(error)
+                )
+            )
+    return rows, issues
+
+
+def build_catalog_template() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "产品目录"
+    sheet.append(HEADERS)
+    sheet.append([
+        "HD-PINK-01", "粉色吹风机", "便携吹风机", "ORIGO", "HD01", "粉色",
+        '{"voltage":"220V"}', "便携", "禁止编造功率", "PINK-DRYER",
+        "HD-PINK-01__01.png", "禁止编造未提供参数",
+    ])
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
