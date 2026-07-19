@@ -93,3 +93,30 @@ def test_only_confirmed_product_returns_snapshot(tmp_path: Path) -> None:
         "leakproof",
         "insulated",
     ]
+
+
+def test_confirmed_catalog_product_snapshot_locks_variant_identity(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    products = ProductRepository(db)
+    product_id = products.create(
+        "Pink Dryer",
+        "No unsupported claims",
+        sku="TEST-PINK-DRYER",
+        family_name="Pink Dryer",
+        color="Pink",
+        variant_attributes={"voltage": "220V"},
+        family_selling_points=["easy to carry"],
+    )
+    products.save_analysis(product_id, analysis())
+    products.confirm(product_id)
+
+    snapshot = products.snapshot(product_id)
+
+    assert str(snapshot["sku"]).startswith("TEST-")
+    assert snapshot["family_id"]
+    assert snapshot["variant_attributes"] == {"voltage": "220V"}
+    assert snapshot["family"]["name"] == "Pink Dryer"
+    assert snapshot["family"]["shared_selling_points"] == ["easy to carry"]

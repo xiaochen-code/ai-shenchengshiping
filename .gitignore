@@ -1,12 +1,17 @@
 .env
 .venv/
 .worktrees/
+.superpowers/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.pyc
 *.egg-info/
 data/
+data/catalog-imports/
+catalog-import-*.xlsx
+catalog-import-*.csv
+catalog-images-*.zip
 logs/
 *.mp4
 *.mov
