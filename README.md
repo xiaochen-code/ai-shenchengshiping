@@ -70,3 +70,13 @@ CONFIRM_PAID_SMOKE=YES PAID_SMOKE_PRODUCT_ID=replace-with-confirmed-product-id \
 - 目录最大 20 MB、2000 行；ZIP 最大 500 MB、解压后最大 1 GB/2000 文件；单图最大 20 MB。
 - 旧产品不会被伪造 SKU，页面显示“待补 SKU”，仍可继续使用原有单条视频流程。
 - 导入只建立产品资料。制作视频前仍需完成 AI 产品分析并人工确认；缺少图片的 SKU 请使用相同 SKU 重新导入。
+
+## 批量需求匹配与审核
+
+在“批量生成”上传标准 CSV/XLSX 或自由格式 DOCX/XLSX。系统优先使用 SQL 精确匹配 SKU/别名；未命中时才使用 Qdrant 候选、属性冲突规则和大模型证据复核。审核页会保留源行、原文片段、候选、得分、冲突和人工选择理由。
+
+- 自动通过阈值为 `0.90`，人工审核阈值为 `0.65`；明确的品牌、型号、颜色或规格冲突禁止自动通过。
+- Qdrant 只保存可重建检索数据，SQL 始终是产品事实来源。
+- 产品确认后会尝试同步索引；Qdrant 或嵌入服务不可用时，SQL 确认仍然保留，产品状态维持“索引待更新”。
+- 配置好 Qdrant 和 OpenAI 后，可运行 `.venv/bin/video-director rebuild-index` 全量重建已确认 SKU 的索引。
+- 匹配审核阶段不会创建视频任务，也不会提交 Seedance；批次预算和调度在下一阶段启用。

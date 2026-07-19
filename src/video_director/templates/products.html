@@ -130,6 +130,7 @@
         <span>{{ product.family_name or product.name }}</span>
         {% if product.model_number %}<span>型号 {{ product.model_number }}</span>{% endif %}
         {% if product.color %}<span>{{ product.color }}</span>{% endif %}
+        {% if product.sku and product.index_status == 'pending' %}<span>索引待更新</span>{% endif %}
       </div>
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 

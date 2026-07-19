@@ -41,6 +41,12 @@ def test_manual_review_records_actor_reason_and_product(tmp_path: Path) -> None:
     product_id = products.create(
         "Pink Dryer", "", sku="HD-PINK-01", family_name="Dryer"
     )
+    with products.db.transaction() as connection:
+        connection.execute(
+            "UPDATE products SET analysis_json='{}',analysis_status='confirmed',"
+            "confirmed_at='now' WHERE id=?",
+            (product_id,),
+        )
     batch_id = batches.create("brief.csv", "source-hash", "standard_csv")
     item_id = batches.add_item(batch_id, brief())
     batches.save_match(

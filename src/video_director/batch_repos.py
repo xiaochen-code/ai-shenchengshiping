@@ -80,8 +80,13 @@ class BatchRepository:
         if not reviewer.strip() or not reason.strip():
             raise ValueError("reviewer and reason are required")
         with self.db.transaction() as connection:
-            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
-                raise ValueError("product not found")
+            product = connection.execute(
+                """SELECT 1 FROM products WHERE id=? AND analysis_status='confirmed'
+                   AND sku_normalized IS NOT NULL""",
+                (product_id,),
+            ).fetchone()
+            if product is None:
+                raise ValueError("confirmed SKU product not found")
             changed = connection.execute(
                 """UPDATE batch_items SET match_status='ready',product_id=?,reviewed_by=?,
                    review_reason=?,reviewed_at=?,updated_at=? WHERE id=?""",

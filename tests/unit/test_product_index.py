@@ -70,6 +70,7 @@ def test_rebuild_indexes_only_confirmed_skus_and_removes_stale_points(tmp_path: 
     assert transport.points[product_id]["sku"] == "HD-PINK-01"
     assert "PINK-DRYER" in embedder.texts[0]
     assert "禁止编造功率" in embedder.texts[0]
+    assert products.get(product_id)["index_status"] == "current"
 
 
 def test_openai_embedder_uses_configured_model_and_dimensions(tmp_path: Path) -> None:

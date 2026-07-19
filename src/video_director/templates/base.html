@@ -21,6 +21,7 @@
 
       <nav class="cosmic-nav-links" aria-label="主导航">
         <a class="cosmic-nav-item{% if request.url.path.startswith('/products') %} active{% endif %}" href="/products">产品库</a>
+        <a class="cosmic-nav-item{% if request.url.path.startswith('/batches') %} active{% endif %}" href="/batches/new">批量生成</a>
         <a class="cosmic-nav-item{% if request.url.path == '/runs/new' %} active{% endif %}" href="/runs/new">AI 视频工厂</a>
         <a class="cosmic-nav-item{% if request.url.path.startswith('/runs') and request.url.path != '/runs/new' %} active{% endif %}" href="/runs">任务中心</a>
       </nav>

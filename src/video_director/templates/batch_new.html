@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}新建批次 · AI Video Studio{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">BATCH BRIEFS</span><h1>批量生成需求</h1><p>上传标准表格或自由格式 Word/Excel，先完成 SKU 匹配与人工审核。</p></div></header>
+<section class="panel">
+  <form class="batch-upload-form" method="post" action="/batches/new" enctype="multipart/form-data">
+    <label class="upload-zone">
+      <input type="file" name="brief_file" accept=".docx,.xlsx,.csv" required data-file-caption="brief-caption" data-empty-caption="请选择视频需求文件">
+      <strong>视频需求文件</strong><small id="brief-caption">请选择视频需求文件</small>
+    </label>
+    <p class="import-help">单文件最大 {{ limits.batch_document_max_bytes // 1024 // 1024 }} MB，最多 {{ limits.batch_max_items }} 条。此步骤不会创建付费视频任务。</p>
+    <button class="button button-primary" type="submit">解析并匹配 SKU</button>
+  </form>
+</section>
+{% endblock %}

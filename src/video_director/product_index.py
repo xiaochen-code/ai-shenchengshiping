@@ -86,6 +86,7 @@ class ProductVectorIndex:
             "color": record["color"],
         }
         self.transport.upsert(product_id, vector, payload)
+        self.products.mark_index_status(product_id, "current")
 
     def search(self, text: str, limit: int = 5) -> list[VectorHit]:
         vector = self.embedder.embed([text])[0]

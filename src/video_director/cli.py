@@ -11,7 +11,9 @@ from video_director.web import build_services, create_app
 
 def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(prog="video-director")
-    value.add_argument("command", choices=("migrate", "worker", "web", "doctor"))
+    value.add_argument(
+        "command", choices=("migrate", "worker", "web", "doctor", "rebuild-index")
+    )
     return value
 
 
@@ -47,6 +49,9 @@ def main() -> None:
         return
 
     services = build_services(settings)
+    if command == "rebuild-index":
+        print(f"indexed_products: {services.product_index.rebuild()}")
+        return
     if command == "worker":
         services.worker.run_forever()
         return

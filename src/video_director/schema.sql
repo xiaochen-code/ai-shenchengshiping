@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS products (
     model_number TEXT NOT NULL DEFAULT '',
     color TEXT NOT NULL DEFAULT '',
     variant_attributes_json TEXT NOT NULL DEFAULT '{}',
+    index_status TEXT NOT NULL DEFAULT 'pending',
     user_notes TEXT NOT NULL DEFAULT '',
     analysis_json TEXT,
     analysis_status TEXT NOT NULL DEFAULT 'draft',

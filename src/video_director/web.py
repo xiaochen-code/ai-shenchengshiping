@@ -1,10 +1,12 @@
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 import httpx
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +19,7 @@ from video_director.brief_parser import BriefParser
 from video_director.importers.catalog_files import build_catalog_template
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
+from video_director.providers.errors import TransientProviderError
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -90,6 +93,7 @@ class Services:
     catalog_importer: CatalogImporter
     batches: BatchRepository
     batch_service: BatchService
+    product_index: ProductVectorIndex
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -177,6 +181,7 @@ def build_services(
             settings.batch_document_max_bytes,
             settings.batch_max_items,
         ),
+        product_index=product_index,
     )
 
 
@@ -205,6 +210,81 @@ def products_page(request: Request) -> HTMLResponse:
             **cost_context(services.settings),
         },
     )
+
+
+@router.get("/batches/new", response_class=HTMLResponse)
+def batch_new_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "batch_new.html",
+        {"limits": request.app.state.services.settings},
+    )
+
+
+@router.post("/batches/new")
+async def create_batch(
+    request: Request, brief_file: Annotated[UploadFile, File()]
+) -> RedirectResponse:
+    payload = await brief_file.read()
+    try:
+        batch_id = request.app.state.services.batch_service.import_and_match(
+            brief_file.filename or "brief.csv", payload
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/review", status_code=303)
+
+
+@router.get("/batches/{batch_id}/review", response_class=HTMLResponse)
+def batch_review_page(request: Request, batch_id: str) -> HTMLResponse:
+    services: Services = request.app.state.services
+    try:
+        batch = services.batches.get(batch_id)
+    except ValueError as error:
+        raise HTTPException(404, "批次不存在") from error
+    items = services.batches.list_items(batch_id)
+    for item in items:
+        item["candidates"] = json.loads(str(item["candidates_json"]))
+    products = services.products.list_all()
+    return templates.TemplateResponse(
+        request,
+        "batch_review.html",
+        {
+            "batch": batch,
+            "items": items,
+            "products": products,
+            "products_by_id": {str(product["id"]): product for product in products},
+        },
+    )
+
+
+@router.post("/batch-items/{item_id}/review")
+def review_batch_item(
+    request: Request,
+    item_id: str,
+    product_id: Annotated[str, Form()],
+    reviewer: Annotated[str, Form()],
+    reason: Annotated[str, Form()],
+) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        item = services.batches.get_item(item_id)
+        services.batches.review(item_id, product_id, reviewer, reason)
+        services.batches.recompute_counts(str(item["batch_id"]))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return RedirectResponse(f"/batches/{item['batch_id']}/review", status_code=303)
+
+
+@router.post("/batch-items/{item_id}/rematch")
+def rematch_batch_item(request: Request, item_id: str) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        item = services.batches.get_item(item_id)
+        services.batch_service.rematch_item(item_id)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return RedirectResponse(f"/batches/{item['batch_id']}/review", status_code=303)
 
 
 @router.get("/products/import", response_class=HTMLResponse)
@@ -329,9 +409,20 @@ def confirm_product(
 ) -> RedirectResponse:
     try:
         analysis = ProductAnalysis.model_validate_json(analysis_json)
-        request.app.state.services.products.confirm(product_id, analysis)
+        services: Services = request.app.state.services
+        services.products.confirm(product_id, analysis)
     except ValueError as error:
         raise HTTPException(422, "产品分析 JSON 无效") from error
+    try:
+        services.product_index.upsert(product_id)
+    except (
+        OSError,
+        ValueError,
+        TransientProviderError,
+        UnexpectedResponse,
+        ResponseHandlingException,
+    ):
+        pass
     return RedirectResponse("/products", status_code=303)
 
 

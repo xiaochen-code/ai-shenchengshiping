@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}批次审核 · AI Video Studio{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">MATCH REVIEW</span><h1>批次匹配审核</h1><p>{{ batch.source_name }} · 共 {{ batch.total_items }} 条</p></div><a class="button button-secondary" href="/batches/new">新建批次</a></header>
+<section class="import-summary" aria-label="匹配结果">
+  <article><strong>{{ batch.matched_auto_count }}</strong><span>自动通过</span></article>
+  <article><strong>{{ batch.review_required_count }}</strong><span>待审核</span></article>
+  <article><strong>{{ batch.unmatched_count }}</strong><span>未匹配</span></article>
+  <article><strong>{{ batch.invalid_count }}</strong><span>无效</span></article>
+</section>
+<div class="batch-review-list">
+{% for item in items %}
+  <article class="panel batch-review-item">
+    <header><div><strong>{{ item.source_locator }}</strong><span class="status-badge status-{{ item.match_status }}">{{ item.match_status }}</span></div><span>得分 {{ '%.3f'|format(item.match_score or 0) }}</span></header>
+    <blockquote>{{ item.source_excerpt }}</blockquote>
+    <p>{{ item.match_reason or '尚无匹配理由' }}</p>
+    {% if item.candidates %}<div class="candidate-list">
+      {% for candidate in item.candidates %}{% set product = products_by_id.get(candidate.product_id) %}
+      <article class="candidate-card">
+        {% if product and product.image_count %}<img src="/products/{{ candidate.product_id }}/thumbnail" alt="{{ candidate.sku }} 产品图">{% endif %}
+        <strong>{{ candidate.sku or '待补 SKU' }}</strong><code>{{ candidate.product_id }}</code>
+        {% for conflict in candidate.conflicts %}<span class="conflict-chip">{{ conflict }}</span>{% endfor %}
+      </article>{% endfor %}
+    </div>{% endif %}
+    {% if item.match_status != 'invalid' %}
+    <form class="review-form" method="post" action="/batch-items/{{ item.id }}/review">
+      <label class="field"><span>选择已确认 SKU</span><select name="product_id" required>{% for product in products if product.analysis_status == 'confirmed' and product.sku %}<option value="{{ product.id }}"{% if product.id == item.product_id %} selected{% endif %}>{{ product.sku }} · {{ product.name }}</option>{% endfor %}</select></label>
+      <label class="field"><span>审核人</span><input name="reviewer" required></label>
+      <label class="field"><span>选择理由</span><input name="reason" required></label>
+      <button class="button button-success" type="submit">保存审核结果</button>
+    </form>
+    <form method="post" action="/batch-items/{{ item.id }}/rematch"><button class="button button-ghost" type="submit">重新匹配</button></form>
+    {% endif %}
+  </article>
+{% endfor %}
+</div>
+<p class="cost-disclaimer">匹配审核阶段不会创建视频任务或产生 Seedance 费用。</p>
+{% endblock %}

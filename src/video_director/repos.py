@@ -105,7 +105,7 @@ class ProductRepository:
                 connection.execute(
                     """UPDATE products SET analysis_status=CASE
                        WHEN analysis_json IS NOT NULL THEN 'analyzed' ELSE 'draft' END,
-                       confirmed_at=NULL,updated_at=? WHERE family_id=?""",
+                       confirmed_at=NULL,index_status='pending',updated_at=? WHERE family_id=?""",
                     (timestamp, family_id),
                 )
             return family_id
@@ -128,6 +128,9 @@ class ProductRepository:
         connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
         for alias, key in normalized:
             connection.execute("INSERT INTO product_aliases(id,product_id,alias,alias_normalized,created_at) VALUES(?,?,?,?,?)", (str(uuid.uuid4()), product_id, alias, key, now()))
+        connection.execute(
+            "UPDATE products SET index_status='pending' WHERE id=?", (product_id,)
+        )
 
     def upsert_catalog_product(self, row: CatalogRow, *, update_existing: bool = True) -> tuple[str, bool]:
         key = normalize_identifier(row.sku)
@@ -168,6 +171,7 @@ class ProductRepository:
                            WHEN ? AND analysis_json IS NOT NULL THEN 'analyzed'
                            WHEN ? THEN 'draft' ELSE analysis_status END,
                        confirmed_at=CASE WHEN ? THEN NULL ELSE confirmed_at END,
+                       index_status=CASE WHEN ? THEN 'pending' ELSE index_status END,
                        updated_at=? WHERE id=?""",
                     (
                         family_id,
@@ -177,6 +181,7 @@ class ProductRepository:
                         row.color,
                         attributes,
                         row.user_notes,
+                        identity_changed,
                         identity_changed,
                         identity_changed,
                         identity_changed,
@@ -227,6 +232,17 @@ class ProductRepository:
             (record for record in self.index_records() if record["id"] == product_id),
             None,
         )
+
+    def mark_index_status(self, product_id: str, status: str) -> None:
+        if status not in {"pending", "current"}:
+            raise ValueError("invalid product index status")
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE products SET index_status=?,updated_at=? WHERE id=?",
+                (status, now(), product_id),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("product not found")
 
     def add_image(
         self,
@@ -327,7 +343,8 @@ class ProductRepository:
             if row is None or not row["analysis_json"]:
                 raise ValueError("product has no analysis")
             connection.execute(
-                """UPDATE products SET analysis_status='confirmed',confirmed_at=?,updated_at=?
+                """UPDATE products SET analysis_status='confirmed',confirmed_at=?,
+                   index_status='pending',updated_at=?
                    WHERE id=?""",
                 (now(), now(), product_id),
             )

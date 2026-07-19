@@ -51,6 +51,7 @@ class Database:
             "model_number": "TEXT NOT NULL DEFAULT ''",
             "color": "TEXT NOT NULL DEFAULT ''",
             "variant_attributes_json": "TEXT NOT NULL DEFAULT '{}'",
+            "index_status": "TEXT NOT NULL DEFAULT 'pending'",
         }
         columns = self._columns(connection, "products")
         for name, declaration in additions.items():
