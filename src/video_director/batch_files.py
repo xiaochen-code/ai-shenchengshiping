@@ -4,7 +4,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 from docx import Document
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from pydantic import ValidationError
 
 from video_director.batches import BatchParseIssue, NormalizedBrief, SourceChunk
@@ -13,6 +13,32 @@ STANDARD_HEADERS = (
     "任务编号", "SKU", "产品名称", "品牌", "型号", "颜色", "规格JSON", "场景",
     "钩子", "卖点", "镜头或对白要求", "图片", "备注",
 )
+
+
+def build_batch_template() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "批量生成需求"
+    sheet.append(STANDARD_HEADERS)
+    sheet.append(
+        (
+            "TASK-001", "HD-PINK-01", "粉色吹风机", "", "", "", "",
+            "户外通勤", "痛点开场", "便携", "自然马来语对白", "", "不要字幕",
+        )
+    )
+    guide = workbook.create_sheet("说明")
+    guide.append(["字段", "填写说明"])
+    guide.append(["SKU", "推荐填写；优先用于精确匹配已确认产品"])
+    guide.append(["规格JSON", "可选；留空按空规格处理"])
+    guide.append(
+        [
+            "场景/钩子/卖点/镜头或对白要求/备注",
+            "可选；用于组织视频创意",
+        ]
+    )
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def _bounded(filename: str, payload: bytes, max_bytes: int) -> str:

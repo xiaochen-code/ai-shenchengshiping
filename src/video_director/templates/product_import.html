@@ -3,7 +3,10 @@
 {% block content %}
 <header class="page-heading">
   <div><span class="eyebrow">PRODUCT IMPORT</span><h1>批量导入产品</h1></div>
-  <a class="button button-secondary" href="/products/import/template.xlsx">下载 XLSX 模板</a>
+  <div class="topbar-actions">
+    <a class="button button-primary" href="/products/import/simple-template.xlsx">下载简版模板</a>
+    <a class="button button-secondary" href="/products/import/template.xlsx">下载完整模板</a>
+  </div>
 </header>
 <section class="panel">
   <form class="import-grid" method="post" action="/products/import" enctype="multipart/form-data">
@@ -16,7 +19,7 @@
       <strong>产品图片 ZIP（可选）</strong><small id="zip-caption">未选择图片 ZIP</small>
     </label>
     <div class="field-wide import-help">
-      图片命名：&lt;SKU&gt;__&lt;order&gt;.png；目录最大 {{ limits.catalog_document_max_bytes // 1024 // 1024 }} MB，ZIP 最大 {{ limits.catalog_zip_max_bytes // 1024 // 1024 }} MB。文件只保存在本机。
+      简版只需 SKU、产品名称和图片文件名；图片文件需同时放进 ZIP 上传。规格和系列可留空。图片命名：&lt;SKU&gt;__&lt;order&gt;.png；目录最大 {{ limits.catalog_document_max_bytes // 1024 // 1024 }} MB，ZIP 最大 {{ limits.catalog_zip_max_bytes // 1024 // 1024 }} MB。文件只保存在本机。
     </div>
     <div class="form-actions field-wide">
       <a class="button button-ghost" href="/products">返回产品库</a>

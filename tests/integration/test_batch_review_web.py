@@ -33,6 +33,21 @@ def test_batch_upload_and_review_page_show_auditable_match(local_system) -> None
     assert product_id in review.text
 
 
+def test_batch_upload_page_offers_xlsx_template(local_system) -> None:
+    client = TestClient(create_app(local_system.services))
+
+    page = client.get("/batches/new")
+    template = client.get("/batches/template.xlsx")
+
+    assert page.status_code == 200
+    assert "下载 XLSX 模板" in page.text
+    assert template.status_code == 200
+    assert template.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert template.content.startswith(b"PK")
+
+
 def test_manual_review_requires_actor_and_reason(local_system) -> None:
     product_id = local_system.create_confirmed_product()
     services = local_system.services

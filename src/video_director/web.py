@@ -14,13 +14,17 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.batch_budget import BatchBudgetService
+from video_director.batch_files import build_batch_template
 from video_director.catalog_images import SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
 from video_director.batch_repos import BatchRepository
 from video_director.batch_scheduler import BatchScheduler
 from video_director.batch_service import BatchService
 from video_director.brief_parser import BriefParser
-from video_director.importers.catalog_files import build_catalog_template
+from video_director.importers.catalog_files import (
+    build_catalog_template,
+    build_simple_catalog_template,
+)
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.providers.errors import TransientProviderError
@@ -44,6 +48,9 @@ from video_director.workflow import StageHandlers, Worker
 ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=ROOT / "templates")
 router = APIRouter()
+XLSX_MEDIA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+)
 
 STAGE_LABELS = {
     "prepare_input": "固化产品输入",
@@ -239,6 +246,17 @@ def batch_new_page(request: Request) -> HTMLResponse:
         request,
         "batch_new.html",
         {"limits": request.app.state.services.settings},
+    )
+
+
+@router.get("/batches/template.xlsx")
+def batch_template() -> Response:
+    return Response(
+        build_batch_template(),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": 'attachment; filename="batch-video-template.xlsx"'
+        },
     )
 
 
@@ -507,8 +525,21 @@ def product_import_page(request: Request) -> HTMLResponse:
 def product_import_template() -> Response:
     return Response(
         build_catalog_template(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        media_type=XLSX_MEDIA_TYPE,
         headers={"Content-Disposition": 'attachment; filename="product-catalog-template.xlsx"'},
+    )
+
+
+@router.get("/products/import/simple-template.xlsx")
+def product_import_simple_template() -> Response:
+    return Response(
+        build_simple_catalog_template(),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": (
+                'attachment; filename="product-catalog-simple-template.xlsx"'
+            )
+        },
     )
 
 

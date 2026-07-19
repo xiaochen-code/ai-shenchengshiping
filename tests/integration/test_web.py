@@ -158,6 +158,24 @@ def test_catalog_import_page_and_template(app_services) -> None:
     )
 
 
+def test_product_import_page_offers_simple_and_full_templates(
+    app_services,
+) -> None:
+    client = TestClient(create_app(app_services))
+
+    page = client.get("/products/import")
+    simple = client.get("/products/import/simple-template.xlsx")
+    full = client.get("/products/import/template.xlsx")
+
+    assert page.status_code == 200
+    assert "下载简版模板" in page.text
+    assert "下载完整模板" in page.text
+    assert simple.status_code == 200
+    assert full.status_code == 200
+    assert simple.content.startswith(b"PK")
+    assert full.content.startswith(b"PK")
+
+
 def test_manual_product_requires_sku(app_services) -> None:
     client = TestClient(create_app(app_services))
     response = client.post(

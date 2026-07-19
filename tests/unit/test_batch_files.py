@@ -2,8 +2,14 @@ from io import BytesIO
 
 import pytest
 from docx import Document
+from openpyxl import load_workbook
 
-from video_director.batch_files import extract_brief_chunks, parse_standard_briefs
+from video_director.batch_files import (
+    STANDARD_HEADERS,
+    build_batch_template,
+    extract_brief_chunks,
+    parse_standard_briefs,
+)
 
 
 HEADERS = "任务编号,SKU,产品名称,品牌,型号,颜色,规格JSON,场景,钩子,卖点,镜头或对白要求,图片,备注\n"
@@ -16,6 +22,21 @@ def test_standard_csv_maps_identity_and_creative_fields() -> None:
     assert briefs[0].source_locator == "row:2"
     assert briefs[0].sku == "HD-PINK-01"
     assert "户外" in briefs[0].creative_request
+
+
+def test_batch_template_has_exact_headers_and_parseable_sample() -> None:
+    payload = build_batch_template()
+    workbook = load_workbook(BytesIO(payload), read_only=True)
+    headers = tuple(cell.value for cell in next(workbook.active.iter_rows()))
+
+    assert headers == STANDARD_HEADERS
+    assert workbook.sheetnames == ["批量生成需求", "说明"]
+    briefs, issues = parse_standard_briefs(
+        "batch-video-template.xlsx", payload, 20_000_000, 200
+    )
+    assert len(briefs) == 1
+    assert issues == []
+    assert briefs[0].sku == "HD-PINK-01"
 
 
 def test_docx_chunks_retain_paragraph_and_table_locations() -> None:
