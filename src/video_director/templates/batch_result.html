@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}批量生成进度 · AI Video Studio{% endblock %}
+{% block title %}批量生成进度 · 欧智{% endblock %}
 {% block head %}{% if batch.status in ['running', 'paused'] %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">BATCH PROGRESS</span><h1>批量生成进度</h1><p>{{ batch.source_name }} · 状态 {{ batch.status }}</p></div><a class="button button-secondary" href="/batches/{{ batch.id }}/results.csv">导出 CSV</a></header>

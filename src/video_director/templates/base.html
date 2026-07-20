@@ -1,40 +1,66 @@
 <!doctype html>
+{% set marketing_home = request.url.path == '/products' and request.query_params.get('workspace') != '1' %}
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#050919">
-  <title>{% block title %}AI Video Studio{% endblock %}</title>
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="欧智 AI 批量视频工作流：产品目录导入、素材匹配、生成、审核与交付。">
+  <title>{% block title %}欧智 · AI 批量视频工作流{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
+  <script>
+    try {
+      if (location.pathname === "/products" && !location.search && sessionStorage.getItem("ouzhiReturnToWorkspace") === "1") {
+        sessionStorage.removeItem("ouzhiReturnToWorkspace");
+        location.replace("/products?workspace=1");
+      }
+    } catch (_) {}
+  </script>
   {% block head %}{% endblock %}
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div class="cosmic-shell">
-    <header class="cosmic-nav">
-      <a class="cosmic-brand" href="/products" aria-label="AI Video Studio 首页">
-        <span class="cosmic-brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M7.5 7.2 17 12l-9.5 4.8V7.2Z"/><path d="M4 5h16v14H4z"/></svg>
-        </span>
-        <span><strong>Video Studio</strong><small>AI VIDEO FACTORY</small></span>
-      </a>
+    <div class="site-announcement">
+      <a href="/batches/new">全新的批量视频工作流现已上线 <span aria-hidden="true">→</span></a>
+    </div>
+    <header class="cosmic-nav" data-site-nav>
+      <div class="cosmic-nav-inner">
+        <a class="cosmic-brand" href="/products" aria-label="欧智首页">
+          <img class="cosmic-brand-mark" src="/static/assets/ouzhi-logo-mark.png" alt="">
+          <strong>欧智</strong>
+        </a>
 
-      <nav class="cosmic-nav-links" aria-label="主导航">
-        <a class="cosmic-nav-item{% if request.url.path.startswith('/products') %} active{% endif %}" href="/products">产品库</a>
-        <a class="cosmic-nav-item{% if request.url.path.startswith('/batches') %} active{% endif %}" href="/batches/new">批量生成</a>
-        <a class="cosmic-nav-item{% if request.url.path == '/runs/new' %} active{% endif %}" href="/runs/new">AI 视频工厂</a>
-        <a class="cosmic-nav-item{% if request.url.path.startswith('/runs') and request.url.path != '/runs/new' %} active{% endif %}" href="/runs">任务中心</a>
-      </nav>
+        <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" data-nav-toggle>菜单</button>
 
-      <div class="cosmic-nav-status">
-        <span class="system-state"><span class="status-dot"></span>AI 工作流在线</span>
-        <span class="secure-chip">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/></svg>
-          密钥仅存本机
-        </span>
+        <nav class="cosmic-nav-links" id="primary-navigation" aria-label="主导航" data-nav-menu>
+          {% if marketing_home %}
+          <a class="cosmic-nav-item active" href="/products?workspace=1">产品</a>
+          <a class="cosmic-nav-item" href="/batches/new">工作流</a>
+          <a class="cosmic-nav-item" href="/runs">案例</a>
+          <a class="cosmic-nav-item" href="/products/import">资源</a>
+          <a class="cosmic-nav-item" href="/runs/new">费用</a>
+          {% else %}
+          <a class="cosmic-nav-item{% if request.url.path == '/products' %} active{% endif %}" href="/products?workspace=1">产品库</a>
+          <a class="cosmic-nav-item{% if request.url.path.startswith('/batches') %} active{% endif %}" href="/batches/new">批量生成</a>
+          <a class="cosmic-nav-item{% if request.url.path == '/runs/new' %} active{% endif %}" href="/runs/new">单条生成</a>
+          <a class="cosmic-nav-item{% if request.url.path.startswith('/runs') and request.url.path != '/runs/new' %} active{% endif %}" href="/runs">任务中心</a>
+          {% endif %}
+        </nav>
+
+        <div class="cosmic-nav-status">
+          {% if marketing_home %}
+          <a class="nav-action nav-action-text" href="/runs">任务中心</a>
+          <a class="nav-action nav-action-secondary" href="#workflow-preview">查看演示</a>
+          <a class="nav-action nav-action-primary" href="/products?workspace=1">进入工作台</a>
+          {% else %}
+          <a class="nav-action nav-action-secondary" href="/products/import">导入产品</a>
+          <a class="nav-action nav-action-primary" href="/batches/new">创建批次</a>
+          {% endif %}
+        </div>
       </div>
     </header>
-    <main id="main-content" class="page-content">{% block content %}{% endblock %}</main>
+    <main id="main-content" class="page-content{% if request.url.path == '/products' %} landing-page{% endif %}{% if marketing_home %} marketing-home{% elif request.url.path == '/products' %} workspace-home{% endif %}">{% block content %}{% endblock %}</main>
   </div>
   <script src="/static/app.js" defer></script>
 </body>

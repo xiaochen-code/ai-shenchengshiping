@@ -16,6 +16,7 @@ logs/
 *.mp4
 *.mov
 *.png
+!src/video_director/static/assets/*.png
 *.jpg
 *.jpeg
 *.webp

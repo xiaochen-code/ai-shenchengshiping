@@ -18,6 +18,106 @@ document.querySelectorAll("[data-file-caption]").forEach((input) => {
   });
 });
 
+document.querySelectorAll(".workspace-home form[method='post']").forEach((form) => {
+  form.addEventListener("submit", () => {
+    try {
+      sessionStorage.setItem("ouzhiReturnToWorkspace", "1");
+    } catch (_) {}
+  });
+});
+
+const workspaceQuery = new URLSearchParams(window.location.search).get("q")?.trim().toLocaleLowerCase();
+if (workspaceQuery && document.querySelector(".workspace-home")) {
+  document.querySelectorAll(".product-card").forEach((card) => {
+    card.hidden = !card.textContent.toLocaleLowerCase().includes(workspaceQuery);
+  });
+}
+
+document.querySelectorAll("[data-product-picker]").forEach((picker) => {
+  const select = picker.querySelector("[data-product-picker-select]");
+  const trigger = picker.querySelector("[data-product-picker-trigger]");
+  const panel = picker.querySelector("[data-product-picker-panel]");
+  const search = picker.querySelector("[data-product-picker-search]");
+  const empty = picker.querySelector("[data-product-picker-empty]");
+  const name = picker.querySelector("[data-product-picker-name]");
+  const meta = picker.querySelector("[data-product-picker-meta]");
+  const selectedImage = picker.querySelector("[data-product-picker-image]");
+  const options = [...picker.querySelectorAll("[data-product-picker-option]")];
+
+  if (!select || !trigger || !panel || !search || !options.length) return;
+
+  const close = () => {
+    panel.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+
+  const open = () => {
+    panel.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    search.focus();
+  };
+
+  const sync = (value) => {
+    const option = options.find((item) => item.dataset.value === value) || options[0];
+    select.value = option.dataset.value;
+    name.textContent = option.dataset.name;
+    meta.textContent = option.dataset.meta;
+    options.forEach((item) => item.setAttribute("aria-selected", String(item === option)));
+
+    const image = option.querySelector("img");
+    if (image?.src) {
+      selectedImage.src = image.src;
+      selectedImage.hidden = false;
+    }
+  };
+
+  trigger.addEventListener("click", () => panel.hidden ? open() : close());
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      open();
+    }
+  });
+
+  search.addEventListener("input", () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    options.forEach((option) => {
+      option.hidden = !option.dataset.search.toLocaleLowerCase().includes(query);
+      if (!option.hidden) visible += 1;
+    });
+    empty.hidden = visible !== 0;
+  });
+
+  options.forEach((option) => {
+    option.addEventListener("click", () => {
+      sync(option.dataset.value);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      search.value = "";
+      options.forEach((item) => { item.hidden = false; });
+      empty.hidden = true;
+      close();
+      trigger.focus();
+    });
+    option.querySelector("img")?.addEventListener("error", (event) => {
+      event.currentTarget.hidden = true;
+    });
+  });
+
+  selectedImage.addEventListener("error", () => { selectedImage.hidden = true; });
+  document.addEventListener("click", (event) => {
+    if (!picker.contains(event.target)) close();
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      close();
+      trigger.focus();
+    }
+  });
+
+  sync(select.value);
+});
+
 document.querySelectorAll("form[data-submit-label]").forEach((form) => {
   form.addEventListener("submit", (event) => {
     if (form.dataset.submitting === "true") {
@@ -59,3 +159,68 @@ document.querySelectorAll("form[data-submit-label]").forEach((form) => {
     }
   });
 });
+
+const navToggle = document.querySelector("[data-nav-toggle]");
+const navMenu = document.querySelector("[data-nav-menu]");
+
+if (navToggle && navMenu) {
+  const closeMenu = () => {
+    navMenu.classList.remove("is-open");
+    navToggle.setAttribute("aria-expanded", "false");
+  };
+
+  navToggle.addEventListener("click", () => {
+    const isOpen = navMenu.classList.toggle("is-open");
+    navToggle.setAttribute("aria-expanded", String(isOpen));
+  });
+
+  navMenu.querySelectorAll("a").forEach((link) => link.addEventListener("click", closeMenu));
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-site-nav]")) closeMenu();
+  });
+}
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+if (!reducedMotion.matches) {
+  document.querySelectorAll("[data-parallax-stage]").forEach((stage) => {
+    const layers = stage.querySelectorAll("[data-parallax-layer]");
+    let frame = 0;
+
+    stage.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch") return;
+      const bounds = stage.getBoundingClientRect();
+      const x = event.clientX - (bounds.left + bounds.width / 2);
+      const y = event.clientY - (bounds.top + bounds.height / 2);
+
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        layers.forEach((layer) => {
+          const depth = Number(layer.dataset.depth || 0.03);
+          layer.style.setProperty("--parallax-x", `${(x * depth).toFixed(2)}px`);
+          layer.style.setProperty("--parallax-y", `${(y * depth).toFixed(2)}px`);
+        });
+      });
+    });
+
+    stage.addEventListener("pointerleave", () => {
+      layers.forEach((layer) => {
+        layer.style.setProperty("--parallax-x", "0px");
+        layer.style.setProperty("--parallax-y", "0px");
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-magnetic]").forEach((target) => {
+    target.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch") return;
+      const bounds = target.getBoundingClientRect();
+      target.style.setProperty("--magnetic-x", `${(event.clientX - bounds.left - bounds.width / 2) * 0.08}px`);
+      target.style.setProperty("--magnetic-y", `${(event.clientY - bounds.top - bounds.height / 2) * 0.12}px`);
+    });
+    target.addEventListener("pointerleave", () => {
+      target.style.setProperty("--magnetic-x", "0px");
+      target.style.setProperty("--magnetic-y", "0px");
+    });
+  });
+}

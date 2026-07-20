@@ -222,6 +222,7 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     )
 
     products = client.get("/products")
+    workspace = client.get("/products?workspace=1")
     new_run = client.get(f"/runs/new?product_id={product_id}")
     runs = client.get("/runs")
     detail = client.get(f"/runs/{run_id}")
@@ -233,17 +234,27 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert 'class="cosmic-shell"' in products.text
     assert 'class="cosmic-nav"' in products.text
     assert 'class="cosmic-hero"' in products.text
-    assert "让每个 SKU 自动变成短视频" in products.text
-    assert "≤ ¥5" in products.text
-    assert "≤ ¥7" not in products.text
+    assert "把重复的视频生产" in products.text
+    assert "欧智批量视频工作空间" in products.text
+    assert 'href="/products?workspace=1"' in products.text
+    assert 'href="/products/import"' in products.text
+    assert 'href="/batches/new"' in products.text
+    assert 'href="/runs"' in products.text
+    assert "登录" not in products.text
     assert 'class="sidebar"' not in products.text
-    assert "产品资产库" in products.text
-    assert 'data-submit-label="正在分析…"' in products.text
-    assert "预估 ¥0.08" in products.text
-    assert "data-confirm-paid" not in products.text
+    assert "添加新产品" not in products.text
+    assert workspace.status_code == 200
+    assert "产品资产库" in workspace.text
+    assert 'data-submit-label="正在分析…"' in workspace.text
+    assert "预估 ¥0.08" in workspace.text
+    assert "data-confirm-paid" not in workspace.text
+    assert "把重复的视频生产" not in workspace.text
     assert new_run.status_code == 200
     assert 'class="cosmic-shell"' in new_run.text
     assert 'class="cosmic-nav"' in new_run.text
+    assert 'data-product-picker' in new_run.text
+    assert f'src="/products/{product_id}/thumbnail"' in new_run.text
+    assert 'placeholder="搜索产品名或 SKU"' in new_run.text
     assert 'data-submit-label="正在生成…"' in new_run.text
     assert "data-confirm-paid" not in new_run.text
     assert new_run.text.count("预估约 ¥3.83/条") == 1
@@ -269,8 +280,8 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert thumbnail.status_code == 200
     assert thumbnail.headers["content-type"] == "image/png"
     assert app_css.status_code == 200
-    assert "color-scheme: dark;" in app_css.text
-    assert "--cosmic-glow:" in app_css.text
+    assert "color-scheme: light;" in app_css.text
+    assert "欧智白色官网界面" in app_css.text
     assert app_js.status_code == 200
     assert "window.confirm" not in app_js.text
     assert "data-submit-label" in app_js.text

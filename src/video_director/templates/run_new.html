@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}创建视频 · AI Video Studio{% endblock %}
+{% block title %}创建视频 · 欧智{% endblock %}
 {% block content %}
 <header class="page-heading">
   <div>
@@ -28,14 +28,45 @@
     <form class="stack-form" method="post" action="/runs/new"
           data-submit-label="正在生成…"
           data-submit-message="正在创建视频任务，请勿重复点击或关闭页面。">
-      <label class="field">
-        <span>选择已确认产品 <em>*</em></span>
-        <select name="product_id" required>
+      <div class="field product-picker-field">
+        <span id="product-picker-label">选择已确认产品 <em>*</em></span>
+        <div class="product-picker" data-product-picker>
+          <button class="product-picker-trigger" type="button" aria-expanded="false" aria-haspopup="listbox" aria-labelledby="product-picker-label product-picker-current" data-product-picker-trigger>
+            <img class="product-picker-thumb" src="" alt="" hidden data-product-picker-image>
+            <span class="product-picker-current" id="product-picker-current">
+              <strong data-product-picker-name>选择产品</strong>
+              <small data-product-picker-meta>可按产品名或 SKU 搜索</small>
+            </span>
+            <img class="product-picker-chevron" src="/static/assets/icons/arrow-right.svg" alt="">
+          </button>
+          <div class="product-picker-panel" data-product-picker-panel hidden>
+            <label class="product-picker-search">
+              <img src="/static/assets/icons/magnifying-glass.svg" alt="">
+              <input type="search" placeholder="搜索产品名或 SKU" autocomplete="off" data-product-picker-search>
+            </label>
+            <div class="product-picker-options" role="listbox" aria-labelledby="product-picker-label">
+              {% for product in products %}
+              <button class="product-picker-option" type="button" role="option"
+                      aria-selected="{{ 'true' if selected_product_id == product.id else 'false' }}"
+                      data-product-picker-option
+                      data-value="{{ product.id }}"
+                      data-name="{{ product.name }}"
+                      data-meta="{{ product.sku or '已确认产品' }}"
+                      data-search="{{ product.name }} {{ product.sku or '' }}">
+                <img src="/products/{{ product.id }}/thumbnail" alt="">
+                <span><strong>{{ product.name }}</strong><small>{{ product.sku or '已确认产品' }}</small></span>
+              </button>
+              {% endfor %}
+            </div>
+            <p class="product-picker-empty" data-product-picker-empty hidden>没有匹配的产品</p>
+          </div>
+          <select class="native-product-select" name="product_id" required tabindex="-1" aria-labelledby="product-picker-label" data-product-picker-select>
           {% for product in products %}
           <option value="{{ product.id }}"{% if selected_product_id == product.id %} selected{% endif %}>{{ product.name }}</option>
           {% endfor %}
-        </select>
-      </label>
+          </select>
+        </div>
+      </div>
       <label class="field">
         <span>创意偏好 <small>可选</small></span>
         <textarea name="creative_request" rows="6" placeholder="例如：生活化、节奏轻快，突出通勤携带场景。不要填写与产品事实冲突的要求。"></textarea>

@@ -133,3 +133,11 @@ def test_global_limit_is_shared_across_batches(local_system) -> None:
 
 def test_cli_exposes_one_shot_scheduler_tick() -> None:
     assert parser().parse_args(["scheduler-tick"]).command == "scheduler-tick"
+
+
+def test_cli_supports_explicit_lan_binding() -> None:
+    arguments = parser().parse_args(["web", "--host", "0.0.0.0", "--port", "9000"])
+
+    assert arguments.command == "web"
+    assert arguments.host == "0.0.0.0"
+    assert arguments.port == 9000

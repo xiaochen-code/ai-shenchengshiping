@@ -22,6 +22,12 @@ def parser() -> argparse.ArgumentParser:
             "scheduler-tick",
         ),
     )
+    value.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Web bind address. Use 0.0.0.0 to allow access from the local network.",
+    )
+    value.add_argument("--port", type=int, default=8765, help="Web server port.")
     return value
 
 
@@ -45,7 +51,8 @@ def doctor(settings: Settings) -> dict[str, object]:
 
 
 def main() -> None:
-    command = parser().parse_args().command
+    arguments = parser().parse_args()
+    command = arguments.command
     settings = Settings.load()
     if command == "migrate":
         settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -67,7 +74,7 @@ def main() -> None:
     if command == "worker":
         services.worker.run_forever()
         return
-    uvicorn.run(create_app(services), host="127.0.0.1", port=8765)
+    uvicorn.run(create_app(services), host=arguments.host, port=arguments.port)
 
 
 if __name__ == "__main__":

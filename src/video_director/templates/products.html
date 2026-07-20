@@ -1,40 +1,111 @@
 {% extends "base.html" %}
-{% block title %}产品资产 · AI Video Studio{% endblock %}
+{% block title %}{% if request.query_params.get('workspace') == '1' %}产品工作台 · 欧智{% else %}欧智 · AI 产品视频工作流{% endif %}{% endblock %}
 {% block content %}
 {% set confirmed_products = products | selectattr('analysis_status', 'equalto', 'confirmed') | list %}
+{% set sku_products = confirmed_products | selectattr('sku') | list %}
 {% set analyzed_products = products | selectattr('analysis_status', 'equalto', 'analyzed') | list %}
-<section class="cosmic-hero">
+{% set pending_products = (products | length) - (confirmed_products | length) %}
+{% set workspace_mode = request.query_params.get('workspace') == '1' %}
+{% if not workspace_mode %}
+<section class="cosmic-hero" data-parallax-stage>
   <div class="cosmic-hero-copy">
-    <span class="eyebrow">AI VIDEO FACTORY</span>
-    <h1>让每个 SKU 自动变成短视频</h1>
-    <p>上传产品图片，锁定产品身份。AI 自动完成创意、画板、连续分镜与 15 秒竖屏成片。</p>
+    <span class="eyebrow">AI PRODUCT VIDEO WORKFLOW</span>
+    <h1>把重复的视频生产，<br>交给一套工作流。</h1>
+    <p>导入产品目录，自动匹配素材，批量生成、审核并交付。</p>
     <div class="cosmic-hero-actions">
-      <a class="button button-primary button-large" href="/runs/new">
-        <svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5V7Z"/><circle cx="12" cy="12" r="10"/></svg>
-        开始创作
-      </a>
-      <a class="button button-ghost button-large" href="#product-library">查看产品库</a>
+      <a class="button button-primary button-large" href="/products/import" data-magnetic>上传目录开始</a>
+      <a class="button button-secondary button-large" href="#workflow-preview">查看工作流</a>
     </div>
-    <ul class="cosmic-hero-facts" aria-label="工作流能力">
-      <li><strong>10</strong><span>自动阶段</span></li>
-      <li><strong>15s</strong><span>竖屏成片</span></li>
-      <li><strong>≤ ¥{{ '%.0f' | format(max_cost_cny) }}</strong><span>预算锁定</span></li>
-    </ul>
+    <a class="catalog-status-card" href="/products/import/simple-template.xlsx" aria-label="下载产品目录简版模板">
+      <img src="/static/assets/icons/file-xls-duotone.svg" alt="">
+      <span><strong>product-catalog.xlsx</strong><small>{{ products | length }} 个产品 · 模板可下载</small></span>
+      <img class="catalog-status-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
+    </a>
   </div>
-  <div class="cosmic-hero-art" aria-hidden="true">
-    <span class="hero-orbit orbit-one"></span>
-    <span class="hero-orbit orbit-two"></span>
-    <span class="hero-core"><svg viewBox="0 0 64 64"><path d="m25 18 24 14-24 14V18Z"/></svg></span>
-    <span class="hero-particle particle-one"></span>
-    <span class="hero-particle particle-two"></span>
-    <span class="hero-particle particle-three"></span>
+  <div class="cosmic-hero-art" data-parallax-layer data-depth="0.035">
+    <img class="hero-ribbon" src="/static/assets/ouzhi-hero-ribbon.png" alt="" fetchpriority="high">
+    <dl class="hero-spec-card" data-parallax-layer data-depth="0.075">
+      <div><dt>SKU</dt><dd>{{ sku_products[0].sku if sku_products else '已建档' }}</dd></div>
+      <div><dt>时长</dt><dd>15 秒</dd></div>
+      <div><dt>尺寸</dt><dd>1080 × 1920</dd></div>
+      <div><dt>格式</dt><dd>MP4</dd></div>
+      <div><dt>状态</dt><dd><span class="status-dot"></span>{{ '已匹配' if confirmed_products else '待导入' }}</dd></div>
+    </dl>
   </div>
 </section>
 
+<section class="workflow-showcase" id="workflow-preview" aria-labelledby="workflow-title">
+  <header class="workflow-window-bar">
+    <h2 id="workflow-title">欧智批量视频工作空间</h2>
+    <form class="workflow-search" method="get" action="/products" role="search">
+      <input type="hidden" name="workspace" value="1">
+      <img src="/static/assets/icons/magnifying-glass.svg" alt="">
+      <input name="q" type="search" placeholder="搜索产品或 SKU" aria-label="搜索产品或 SKU">
+    </form>
+    <span class="workflow-running"><span class="status-dot"></span>工作流运行中</span>
+  </header>
+
+  <div class="workflow-map">
+    <div class="workflow-stat">
+      <span>素材匹配率</span>
+      <strong>{% if products %}{{ (((confirmed_products | length) * 100) / (products | length)) | round(1) }}%{% else %}0%{% endif %}</strong>
+    </div>
+
+    <div class="workflow-steps">
+      <a class="workflow-step" href="/products/import">
+        <span class="workflow-step-icon"><img src="/static/assets/icons/file-xls-duotone.svg" alt=""></span>
+        <small>01</small>
+        <strong>导入目录</strong>
+        <span class="workflow-step-meta">XLSX · {{ products | length }} 个产品</span>
+      </a>
+      <img class="workflow-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
+
+      <a class="workflow-step active" href="/products?workspace=1">
+        <span class="workflow-step-icon"><img src="/static/assets/icons/images-square-duotone.svg" alt=""></span>
+        <small>02</small>
+        <strong>素材匹配</strong>
+        <span class="workflow-step-meta">{{ confirmed_products | length }} 个已匹配 · {{ pending_products }} 个待确认</span>
+        <span class="workflow-popover" aria-hidden="true">{{ pending_products }} 个产品需要继续确认<br>点击进入产品库处理</span>
+      </a>
+      <img class="workflow-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
+
+      <a class="workflow-step" href="/batches/new">
+        <span class="workflow-step-icon"><img src="/static/assets/icons/sliders-horizontal-duotone.svg" alt=""></span>
+        <small>03</small>
+        <strong>批量设置</strong>
+        <span class="workflow-step-meta">9:16 · 15 秒 · 预算确认</span>
+      </a>
+      <img class="workflow-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
+
+      <a class="workflow-step" href="/runs/new">
+        <span class="workflow-step-icon"><img src="/static/assets/icons/video-camera-duotone.svg" alt=""></span>
+        <small>04</small>
+        <strong>生成视频</strong>
+        <span class="workflow-step-meta">单条或批量任务</span>
+      </a>
+      <img class="workflow-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
+
+      <a class="workflow-step" href="/runs">
+        <span class="workflow-step-icon"><img src="/static/assets/icons/shield-check-duotone.svg" alt=""></span>
+        <small>05</small>
+        <strong>审核交付</strong>
+        <span class="workflow-step-meta">任务中心查看结果</span>
+      </a>
+    </div>
+
+    <div class="workflow-stat">
+      <span>已确认产品</span>
+      <strong>{{ confirmed_products | length }}</strong>
+    </div>
+  </div>
+  <p class="workflow-caption"><span></span>一个工作空间，覆盖批量视频全流程<span></span></p>
+</section>
+
+{% else %}
 <header class="page-heading">
   <div>
     <span class="eyebrow">PRODUCT LIBRARY</span>
-    <h1>产品资产库</h1>
+    <h2>产品资产库</h2>
     <p>沉淀产品事实与视觉特征，让每次生成都保持同一产品身份。</p>
   </div>
   <a class="button button-primary" href="/runs/new">
@@ -178,4 +249,5 @@
   </div>
 {% endfor %}
 </div>
+{% endif %}
 {% endblock %}
