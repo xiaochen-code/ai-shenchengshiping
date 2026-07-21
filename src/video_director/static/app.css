@@ -1861,6 +1861,9 @@ body::after { display: none; }
 .quick-confirm-override summary { color: var(--accent); font-size: .7rem; font-weight: 750; cursor: pointer; }
 .quick-confirm-override .field { margin-top: .65rem; }
 .quick-confirm-override textarea { min-height: 74px; }
+.quick-confirm-override { min-width: 0; }
+.quick-confirm-override[open] { padding: .7rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.quick-confirm-override input { width: 100%; }
 .quick-confirm-settings { position: sticky; top: 1rem; }
 .quick-confirm-settings-body { display: grid; gap: 1rem; padding: 1.2rem; }
 .quick-confirm-number-fields { display: grid; gap: .75rem; grid-template-columns: 1fr 1fr; }
@@ -1884,4 +1887,6 @@ body::after { display: none; }
   .quick-confirm-product .product-thumbnail { width: 54px; height: 54px; }
   .quick-confirm-override { grid-column: 1 / -1; }
   .quick-confirm-number-fields { grid-template-columns: 1fr; }
+  .import-summary { grid-template-columns: 1fr 1fr; }
+  .batch-result-controls { align-items: stretch; flex-direction: column; }
 }

@@ -323,6 +323,8 @@ def quick_batch_confirmation_response(
             "budget_limit": budget_limit,
             "concurrency_limit": concurrency_limit,
             "start_key": start_key,
+            "character_presets": request.app.state.services.prompt_presets.list_active("character"),
+            "scene_presets": request.app.state.services.prompt_presets.list_active("scene"),
         },
         status_code=status_code,
     )
@@ -534,6 +536,8 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
     ]
     completed = 0
     failed = 0
+    waiting = 0
+    active = 0
     for item in items:
         item["product"] = services.products.get(str(item["product_id"]))
         item["run"] = None
@@ -543,6 +547,9 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
             run = services.runs.get(run_id)
             stages = services.runs.list_stages(run_id)
             item["run"] = run
+            raw_fields = json.loads(str(item["raw_fields_json"] or "{}"))
+            item["variant_index"] = raw_fields.get("variant_index", "")
+            item["variant_count"] = raw_fields.get("variant_count", "")
             item["progress"] = round(
                 sum(stage["status"] == "succeeded" for stage in stages)
                 / len(STAGES)
@@ -552,12 +559,22 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
             completed += 1
         if item["generation_status"] in {"failed", "submission_unknown"}:
             failed += 1
+        elif item["run"] and item["run"]["status"] == "waiting":
+            waiting += 1
+        elif item["generation_status"] != "completed":
+            active += 1
+    recent_failures = [
+        item for item in reversed(items)
+        if item["generation_status"] in {"failed", "submission_unknown"}
+    ][:3]
     return {
         "batch": batch,
         "items": items,
         "completed_count": completed,
         "failed_count": failed,
-        "active_count": len(items) - completed - failed,
+        "active_count": active,
+        "waiting_count": waiting,
+        "recent_failures": recent_failures,
     }
 
 
@@ -634,6 +651,10 @@ def export_batch_results(request: Request, batch_id: str) -> Response:
         "current_stage",
         "error_code",
         "error_message",
+        "variant_index",
+        "variant_count",
+        "failure_stage",
+        "failure_reason",
         "estimated_cost_cny",
         "video_url",
     )
@@ -655,6 +676,10 @@ def export_batch_results(request: Request, batch_id: str) -> Response:
                 "current_stage": run.get("current_stage", ""),
                 "error_code": run.get("error_code", ""),
                 "error_message": run.get("error_message", ""),
+                "variant_index": item.get("variant_index", ""),
+                "variant_count": item.get("variant_count", ""),
+                "failure_stage": run.get("current_stage", "") if run.get("status") in {"failed", "submission_unknown"} else "",
+                "failure_reason": run.get("error_message", "") if run.get("status") in {"failed", "submission_unknown"} else "",
                 "estimated_cost_cny": batch["estimated_cost_per_item"],
                 "video_url": run.get("video_url", ""),
             }

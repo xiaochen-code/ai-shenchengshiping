@@ -246,3 +246,31 @@ if (!reducedMotion.matches) {
     });
   });
 }
+
+document.querySelectorAll("[data-quick-confirm]").forEach((form) => {
+  const defaultInput = form.querySelector("[data-quick-default-count]");
+  const overrides = [...form.querySelectorAll("[data-quick-variant-count]")];
+  const totalTargets = form.querySelectorAll("[data-quick-video-total], [data-quick-submit-total]");
+  const costTarget = form.querySelector("[data-quick-total-cost]");
+  const budgetInput = form.querySelector('input[name="budget_limit"]');
+  const unitCost = Number(form.dataset.costPerItem || 0);
+
+  const recalculate = () => {
+    const fallback = Math.min(10, Math.max(1, Number(defaultInput?.value || 1)));
+    const total = overrides.reduce((sum, input) => {
+      const raw = input.value.trim();
+      const count = raw ? Math.min(10, Math.max(1, Number(raw))) : fallback;
+      return sum + (Number.isFinite(count) ? count : fallback);
+    }, 0);
+    const cost = (total * unitCost).toFixed(2);
+    totalTargets.forEach((target) => { target.textContent = String(total); });
+    if (costTarget) costTarget.textContent = cost;
+    if (budgetInput) {
+      budgetInput.min = cost;
+      budgetInput.value = cost;
+    }
+  };
+
+  defaultInput?.addEventListener("input", recalculate);
+  overrides.forEach((input) => input.addEventListener("input", recalculate));
+});

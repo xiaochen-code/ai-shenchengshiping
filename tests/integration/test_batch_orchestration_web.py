@@ -111,6 +111,10 @@ def test_results_controls_links_and_utf8_bom_csv(local_system) -> None:
     assert "TEST-CUP" in decoded
     assert "run_id" in decoded
     assert "estimated_cost_cny" in decoded
+    assert "variant_index" in decoded
+    assert "variant_count" in decoded
+    assert "failure_stage" in decoded
+    assert "failure_reason" in decoded
 
 
 def test_failed_item_retry_route_keeps_the_existing_run(local_system) -> None:

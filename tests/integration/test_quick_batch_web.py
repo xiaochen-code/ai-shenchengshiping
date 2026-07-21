@@ -43,6 +43,14 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     assert page.status_code == 200
     assert "统一创意偏好" in page.text
     assert "单独创意偏好" in page.text
+    assert "每个产品生成数量" in page.text
+    assert "统一人物" in page.text
+    assert "统一固定场景" in page.text
+    assert f'name="variant_count__{product_id}"' in page.text
+    assert f'name="character_prompt__{product_id}"' in page.text
+    assert f'name="fixed_scene_prompt__{product_id}"' in page.text
+    assert "已选产品 1 个" in page.text
+    assert "将生成 1 条视频" in page.text
     assert "预算上限" in page.text
     assert "确认并开始生成 1 条" in page.text
     assert f'name="creative_request__{product_id}"' in page.text
