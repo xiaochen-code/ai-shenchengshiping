@@ -1824,3 +1824,64 @@ body::after { display: none; }
   .selection-bar-actions { grid-template-columns: 1fr; }
   .selection-bar-actions .button { width: 100%; }
 }
+
+.quick-confirm-heading { align-items: end; }
+.quick-confirm-form { margin-top: 1rem; }
+.quick-confirm-layout {
+  display: grid;
+  align-items: start;
+  gap: 1.2rem;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 390px);
+}
+.quick-confirm-products,
+.quick-confirm-settings { overflow: hidden; }
+.quick-confirm-product-list { display: grid; }
+.quick-confirm-product {
+  display: grid;
+  min-width: 0;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.2rem;
+  border-top: 1px solid var(--border);
+  grid-template-columns: 64px minmax(0, 1fr) minmax(150px, .65fr);
+}
+.quick-confirm-product:first-child { border-top: 0; }
+.quick-confirm-product .product-thumbnail {
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  object-fit: cover;
+}
+.quick-confirm-product-copy { display: grid; min-width: 0; gap: .25rem; }
+.quick-confirm-product-copy span { color: var(--accent); font-size: .66rem; font-weight: 800; }
+.quick-confirm-product-copy strong { overflow: hidden; color: var(--text); font-size: .86rem; text-overflow: ellipsis; white-space: nowrap; }
+.quick-confirm-product-copy small { color: var(--muted); font-size: .68rem; }
+.quick-confirm-override summary { color: var(--accent); font-size: .7rem; font-weight: 750; cursor: pointer; }
+.quick-confirm-override .field { margin-top: .65rem; }
+.quick-confirm-override textarea { min-height: 74px; }
+.quick-confirm-settings { position: sticky; top: 1rem; }
+.quick-confirm-settings-body { display: grid; gap: 1rem; padding: 1.2rem; }
+.quick-confirm-number-fields { display: grid; gap: .75rem; grid-template-columns: 1fr 1fr; }
+.quick-confirm-estimate { display: grid; gap: .6rem; margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.quick-confirm-estimate div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.quick-confirm-estimate dt { color: var(--muted); font-size: .7rem; }
+.quick-confirm-estimate dd { margin: 0; color: var(--text); font-size: .8rem; font-weight: 800; }
+.quick-confirm-settings .button-primary { width: 100%; white-space: normal; }
+.quick-confirm-errors { margin: 1rem 0; overflow: hidden; border-color: rgba(255, 111, 155, .3); }
+.quick-confirm-errors ul { display: grid; gap: .45rem; margin: 0; padding: 1rem 1.4rem 1.2rem 2.4rem; color: var(--danger); font-size: .74rem; }
+.quick-confirm-back { margin: 1rem 0 0; }
+
+@media (max-width: 900px) {
+  .quick-confirm-layout { grid-template-columns: 1fr; }
+  .quick-confirm-settings { position: static; }
+}
+
+@media (max-width: 620px) {
+  .quick-confirm-heading { align-items: stretch; }
+  .quick-confirm-product { grid-template-columns: 54px minmax(0, 1fr); }
+  .quick-confirm-product .product-thumbnail { width: 54px; height: 54px; }
+  .quick-confirm-override { grid-column: 1 / -1; }
+  .quick-confirm-number-fields { grid-template-columns: 1fr; }
+}

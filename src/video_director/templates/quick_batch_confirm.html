@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}确认快速批次 · 欧智{% endblock %}
+{% block content %}
+<header class="page-heading quick-confirm-heading">
+  <div>
+    <span class="eyebrow">QUICK BATCH</span>
+    <h1>确认批量生成</h1>
+    <p>检查产品与创意偏好，确认后立即创建生成任务。</p>
+  </div>
+  <a class="button button-secondary" href="/products?workspace=1&select=1">返回重选</a>
+</header>
+
+{% if issues %}
+<section class="panel quick-confirm-errors" role="alert" aria-labelledby="quick-confirm-errors-title">
+  <div class="panel-heading">
+    <div><span class="panel-icon">!</span><div><h2 id="quick-confirm-errors-title">无法开始生成</h2><p>请修正以下问题后重试。</p></div></div>
+  </div>
+  <ul>{% for issue in issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if preview %}
+<form action="/batches/quick/start" method="post" class="quick-confirm-form">
+  <div class="quick-confirm-layout">
+    <section class="panel quick-confirm-products" aria-labelledby="quick-confirm-products-title">
+      <div class="panel-heading">
+        <div><span class="panel-icon">{{ preview.selected_count }}</span><div><h2 id="quick-confirm-products-title">已选产品</h2><p>共 {{ preview.selected_count }} 条生成任务</p></div></div>
+        <span class="status-badge status-confirmed">可生成</span>
+      </div>
+      <div class="quick-confirm-product-list">
+        {% for product in preview.products %}
+        <article class="quick-confirm-product">
+          <input type="hidden" name="product_ids" value="{{ product.id }}">
+          <img class="product-thumbnail" src="{{ product.thumbnail_url }}" alt="{{ product.name }}">
+          <div class="quick-confirm-product-copy">
+            <span>{{ product.sku or '无 SKU' }}</span>
+            <strong>{{ product.name }}</strong>
+            <small>{{ product.dimension_label }}</small>
+          </div>
+          <details class="quick-confirm-override">
+            <summary>单独创意偏好</summary>
+            <label class="field">
+              <span class="visually-hidden">{{ product.name }}单独创意偏好</span>
+              <textarea name="creative_request__{{ product.id }}" placeholder="仅覆盖这个产品的统一偏好">{{ overrides.get(product.id, '') }}</textarea>
+            </label>
+          </details>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <aside class="panel quick-confirm-settings" aria-labelledby="quick-confirm-settings-title">
+      <div class="panel-heading">
+        <div><span class="panel-icon">✓</span><div><h2 id="quick-confirm-settings-title">生成设置</h2><p>服务端将在启动时重新校验费用与产品。</p></div></div>
+      </div>
+      <div class="quick-confirm-settings-body">
+        <label class="field">
+          <span>统一创意偏好</span>
+          <textarea name="global_creative_request" placeholder="为每个产品自动生成新场景和新钩子">{{ global_creative_request }}</textarea>
+          <small>单独偏好留空时使用这里的设置。</small>
+        </label>
+        <div class="quick-confirm-number-fields">
+          <label class="field">
+            <span>预算上限（人民币）</span>
+            <input name="budget_limit" type="number" min="{{ preview.estimated_total_cost }}" step="0.01" value="{{ budget_limit if budget_limit is not none else '%.2f'|format(preview.estimated_total_cost) }}" required>
+          </label>
+          <label class="field">
+            <span>并发任务数</span>
+            <input name="concurrency_limit" type="number" min="1" max="{{ request.app.state.services.settings.global_batch_concurrency }}" step="1" value="{{ concurrency_limit if concurrency_limit is not none else preview.concurrency_limit }}" required>
+          </label>
+        </div>
+        <dl class="quick-confirm-estimate">
+          <div><dt>单条预估</dt><dd>¥{{ '%.2f'|format(preview.estimated_cost_per_item) }}</dd></div>
+          <div><dt>总计预估</dt><dd>¥{{ '%.2f'|format(preview.estimated_total_cost) }}</dd></div>
+        </dl>
+        <button class="button button-primary" type="submit">
+          确认并开始生成 {{ preview.selected_count }} 条 · 预计 ¥{{ '%.2f'|format(preview.estimated_total_cost) }}
+        </button>
+      </div>
+    </aside>
+  </div>
+</form>
+{% elif issues %}
+<p class="quick-confirm-back"><a class="button button-primary" href="/products?workspace=1&select=1">返回产品库重新选择</a></p>
+{% endif %}
+{% endblock %}

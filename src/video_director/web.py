@@ -29,7 +29,7 @@ from video_director.importers.catalog_files import (
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.providers.errors import TransientProviderError
-from video_director.quick_batch import QuickBatchService
+from video_director.quick_batch import QuickBatchService, QuickBatchValidationError
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -108,6 +108,7 @@ class Services:
     batch_service: BatchService
     batch_budget: BatchBudgetService
     batch_scheduler: BatchScheduler
+    quick_batch: QuickBatchService
     product_index: ProductVectorIndex
 
 
@@ -211,6 +212,7 @@ def build_services(
         ),
         batch_budget=batch_budget,
         batch_scheduler=batch_scheduler,
+        quick_batch=QuickBatchService(db, settings, products, runs),
         product_index=product_index,
     )
 
@@ -288,6 +290,112 @@ async def create_batch(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return RedirectResponse(f"/batches/{batch_id}/review", status_code=303)
+
+
+def quick_batch_confirmation_response(
+    request: Request,
+    *,
+    preview: object | None,
+    issues: list[str] | None = None,
+    global_creative_request: str = "",
+    overrides: dict[str, str] | None = None,
+    budget_limit: str | float | None = None,
+    concurrency_limit: str | int | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "quick_batch_confirm.html",
+        {
+            "preview": preview,
+            "issues": issues or [],
+            "global_creative_request": global_creative_request,
+            "overrides": overrides or {},
+            "budget_limit": budget_limit,
+            "concurrency_limit": concurrency_limit,
+        },
+        status_code=status_code,
+    )
+
+
+def quick_batch_issue_messages(error: ValueError) -> list[str]:
+    if isinstance(error, QuickBatchValidationError):
+        return [
+            f"{issue.product_name or issue.product_id}：{issue.reason}"
+            for issue in error.issues
+        ]
+    return [str(error)]
+
+
+@router.get("/batches/quick/confirm")
+def quick_batch_confirm_get() -> RedirectResponse:
+    return RedirectResponse("/products?workspace=1&select=1", status_code=303)
+
+
+@router.post("/batches/quick/confirm", response_class=HTMLResponse)
+def quick_batch_confirm(
+    request: Request,
+    product_ids: Annotated[list[str] | None, Form()] = None,
+) -> HTMLResponse:
+    try:
+        preview = request.app.state.services.quick_batch.preview(product_ids or [])
+    except ValueError as error:
+        return quick_batch_confirmation_response(
+            request,
+            preview=None,
+            issues=quick_batch_issue_messages(error),
+            status_code=422,
+        )
+    return quick_batch_confirmation_response(request, preview=preview)
+
+
+@router.post("/batches/quick/start")
+async def quick_batch_start(request: Request) -> Response:
+    services: Services = request.app.state.services
+    form = await request.form()
+    product_ids = [str(value) for value in form.getlist("product_ids")]
+    global_request = str(form.get("global_creative_request", ""))
+    unique_ids = list(dict.fromkeys(product_ids))
+    overrides = {
+        product_id: str(form.get(f"creative_request__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    budget_value = str(form.get("budget_limit", ""))
+    concurrency_value = str(form.get("concurrency_limit", ""))
+    try:
+        if not product_ids:
+            raise ValueError("请至少选择一个可生成产品")
+        try:
+            budget_limit = float(budget_value)
+        except ValueError as error:
+            raise ValueError("预算上限必须是数字") from error
+        try:
+            concurrency_limit = int(concurrency_value)
+        except ValueError as error:
+            raise ValueError("并发必须是整数") from error
+        batch_id = services.quick_batch.start(
+            product_ids,
+            global_request,
+            overrides,
+            budget_limit,
+            concurrency_limit,
+        )
+    except ValueError as error:
+        try:
+            preview = services.quick_batch.preview(product_ids)
+        except ValueError:
+            preview = None
+        return quick_batch_confirmation_response(
+            request,
+            preview=preview,
+            issues=quick_batch_issue_messages(error),
+            global_creative_request=global_request,
+            overrides=overrides,
+            budget_limit=budget_value or None,
+            concurrency_limit=concurrency_value or None,
+            status_code=422,
+        )
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
 
 
 @router.get("/batches/{batch_id}/review", response_class=HTMLResponse)
