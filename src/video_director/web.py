@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
 from qdrant_client import QdrantClient
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.batch_budget import BatchBudgetService
 from video_director.batch_files import build_batch_template
-from video_director.catalog_images import SafeImageFetcher, validate_image
+from video_director.catalog_images import ImageZipLimits, SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
 from video_director.catalog import ProductDimensions
 from video_director.batch_repos import BatchRepository
@@ -29,6 +30,7 @@ from video_director.importers.catalog_files import (
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.prompt_presets import PromptPresetRepository
+from video_director.product_folder_import import ProductFolderImporter
 from video_director.providers.errors import TransientProviderError
 from video_director.quick_batch import (
     QuickBatchService,
@@ -117,6 +119,7 @@ class Services:
     quick_batch: QuickBatchService
     product_index: ProductVectorIndex
     prompt_presets: PromptPresetRepository
+    product_folder_importer: ProductFolderImporter
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -222,6 +225,17 @@ def build_services(
         quick_batch=QuickBatchService(db, settings, products, runs),
         product_index=product_index,
         prompt_presets=PromptPresetRepository(db),
+        product_folder_importer=ProductFolderImporter(
+            store,
+            products,
+            ImageZipLimits(
+                settings.catalog_zip_max_bytes,
+                settings.catalog_unpacked_max_bytes,
+                settings.catalog_max_files,
+                settings.catalog_image_max_bytes,
+            ),
+            settings.catalog_import_preview_ttl_seconds,
+        ),
     )
 
 
@@ -726,7 +740,105 @@ def rematch_batch_item(request: Request, item_id: str) -> RedirectResponse:
 def product_import_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
     return templates.TemplateResponse(
-        request, "product_import.html", {"report": None, "limits": services.settings}
+        request, "product_import.html", {"report": None, "folder_preview": None, "folder_result": None, "limits": services.settings}
+    )
+
+
+def product_import_response(
+    request: Request,
+    *,
+    folder_preview=None,
+    folder_result=None,
+    report=None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "product_import.html",
+        {
+            "report": report,
+            "folder_preview": folder_preview,
+            "folder_result": folder_result,
+            "limits": request.app.state.services.settings,
+        },
+        status_code=status_code,
+    )
+
+
+@router.post("/products/import/folder-preview", response_class=HTMLResponse)
+async def preview_product_folders(
+    request: Request,
+    product_zip: Annotated[UploadFile | None, File()] = None,
+    folder_files: Annotated[list[UploadFile] | None, File()] = None,
+) -> HTMLResponse:
+    try:
+        if product_zip is not None and product_zip.filename:
+            payload = await product_zip.read()
+        elif folder_files:
+            output = io.BytesIO()
+            with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+                for uploaded in folder_files:
+                    if uploaded.filename:
+                        archive.writestr(uploaded.filename, await uploaded.read())
+            payload = output.getvalue()
+        else:
+            raise ValueError("请选择产品文件夹或 ZIP")
+        preview = request.app.state.services.product_folder_importer.preview(payload)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return product_import_response(request, folder_preview=preview)
+
+
+@router.get("/products/import/previews/{session_id}/images/{sha256}")
+def product_import_preview_image(
+    request: Request, session_id: str, sha256: str
+) -> FileResponse:
+    try:
+        session = request.app.state.services.product_folder_importer.get_preview(session_id)
+        image = next(
+            image
+            for row in session.rows
+            for image in row["images"]
+            if image["sha256"] == sha256
+        )
+        path = request.app.state.services.store.resolve(
+            Path("catalog-import-previews") / session_id / "images" /
+            f"{sha256}{image['suffix']}"
+        )
+    except (ValueError, StopIteration) as error:
+        raise HTTPException(404, "预览图片不存在") from error
+    return FileResponse(path, media_type=str(image["mime_type"]))
+
+
+@router.post("/products/import/folder-confirm", response_class=HTMLResponse)
+async def confirm_product_folders(request: Request) -> HTMLResponse:
+    form = await request.form()
+    session_id = str(form.get("session_id", ""))
+    try:
+        preview = request.app.state.services.product_folder_importer.get_preview(session_id)
+        edits = []
+        for row in preview.rows:
+            row_id = str(row["row_id"])
+            edits.append(
+                {
+                    "row_id": row_id,
+                    "name": form.get(f"name__{row_id}", ""),
+                    "sku": form.get(f"sku__{row_id}", ""),
+                    "length": form.get(f"length__{row_id}", ""),
+                    "width": form.get(f"width__{row_id}", ""),
+                    "height": form.get(f"height__{row_id}", ""),
+                    "unit": form.get(f"unit__{row_id}", ""),
+                    "main_image_sha256": form.get(f"main_image_sha256__{row_id}", ""),
+                    "removed": form.get(f"removed__{row_id}") == "1",
+                }
+            )
+        result = request.app.state.services.product_folder_importer.confirm(
+            session_id, edits
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return product_import_response(
+        request, folder_preview=preview, folder_result=result
     )
 
 

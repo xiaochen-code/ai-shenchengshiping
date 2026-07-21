@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     catalog_image_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
     catalog_image_timeout_seconds: int = Field(default=15, ge=1, le=120)
     catalog_image_max_redirects: int = Field(default=3, ge=0, le=5)
+    catalog_import_preview_ttl_seconds: int = Field(default=86400, ge=300, le=604800)
     batch_document_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
     batch_max_items: int = Field(default=200, ge=1, le=200)
     batch_parse_max_retries: int = Field(default=2, ge=0, le=5)

@@ -274,3 +274,17 @@ document.querySelectorAll("[data-quick-confirm]").forEach((form) => {
   defaultInput?.addEventListener("input", recalculate);
   overrides.forEach((input) => input.addEventListener("input", recalculate));
 });
+
+document.querySelectorAll("[data-folder-unit]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll("[data-folder-unit-select]").forEach((select) => {
+      select.value = button.dataset.folderUnit;
+    });
+  });
+});
+
+document.querySelector("[data-folder-clear-dimensions]")?.addEventListener("click", () => {
+  document.querySelectorAll('.folder-preview-table input[type="number"]').forEach((input) => {
+    input.value = "";
+  });
+});
