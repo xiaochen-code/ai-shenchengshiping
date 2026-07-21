@@ -99,6 +99,18 @@ def product_factory(database: Database):
                 )
             elif mutation == "remove_images":
                 connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+            elif mutation.startswith("invalid_dimension_"):
+                column, value = {
+                    "invalid_dimension_zero": ("dimension_length", 0),
+                    "invalid_dimension_negative": ("dimension_width", -1),
+                    "invalid_dimension_nan": ("dimension_height", float("nan")),
+                    "invalid_dimension_infinity": ("dimension_height", float("inf")),
+                    "invalid_dimension_empty_unit": ("dimension_unit", ""),
+                    "invalid_dimension_unit": ("dimension_unit", "m"),
+                }[mutation]
+                connection.execute(
+                    f"UPDATE products SET {column}=? WHERE id=?", (value, product_id)
+                )
         return product_id
 
     return create
@@ -169,3 +181,36 @@ def test_preview_reports_missing_product(product_factory, quick_service):
     assert [(issue.product_id, issue.reason) for issue in captured.value.issues] == [
         ("missing", "产品不存在")
     ]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "invalid_dimension_zero",
+        "invalid_dimension_negative",
+        "invalid_dimension_nan",
+        "invalid_dimension_infinity",
+        "invalid_dimension_empty_unit",
+        "invalid_dimension_unit",
+    ],
+)
+def test_preview_rejects_invalid_dimension_values(
+    quick_service, product_factory, mutation
+):
+    product_id = product_factory(mutation)
+
+    with pytest.raises(QuickBatchValidationError) as captured:
+        quick_service.preview([product_id])
+
+    assert "待补尺寸" in captured.value.issues[0].reason
+
+
+def test_preview_rejects_default_concurrency_above_global(
+    quick_service, confirmed_products
+):
+    quick_service.settings = quick_service.settings.model_copy(
+        update={"global_batch_concurrency": 1, "default_batch_concurrency": 2}
+    )
+
+    with pytest.raises(ValueError, match="默认并发不能超过全局并发"):
+        quick_service.preview([confirmed_products[0]])

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from math import isfinite
 import sqlite3
 
 from video_director.config import Settings
@@ -51,6 +52,8 @@ class QuickBatchService:
             raise ValueError("请至少选择一个可生成产品")
         if len(unique_ids) > self.settings.batch_max_items:
             raise ValueError(f"一次最多选择 {self.settings.batch_max_items} 个产品，不能超过 {self.settings.batch_max_items}")
+        if self.settings.default_batch_concurrency > self.settings.global_batch_concurrency:
+            raise ValueError("默认并发不能超过全局并发")
         with self.db.connect() as connection:
             products = self._validated_products(connection, unique_ids)
         per_item = self.settings.estimated_run_cost_cny
@@ -115,16 +118,23 @@ class QuickBatchService:
             reasons.append("待 AI 分析")
         elif row["analysis_status"] != "confirmed" or row["confirmed_at"] is None:
             reasons.append("待人工确认")
-        if not all(
-            row[key] is not None
-            for key in (
-                "dimension_length",
-                "dimension_width",
-                "dimension_height",
-                "dimension_unit",
-            )
-        ):
+        if not QuickBatchService._has_valid_dimensions(row):
             reasons.append("待补尺寸")
         if int(row["image_count"] or 0) < 1:
             reasons.append("缺少图片")
         return reasons
+
+    @staticmethod
+    def _has_valid_dimensions(row: sqlite3.Row) -> bool:
+        try:
+            values = (
+                float(row["dimension_length"]),
+                float(row["dimension_width"]),
+                float(row["dimension_height"]),
+            )
+        except (TypeError, ValueError):
+            return False
+        return (
+            all(isfinite(value) and value > 0 for value in values)
+            and row["dimension_unit"] in {"mm", "cm"}
+        )
