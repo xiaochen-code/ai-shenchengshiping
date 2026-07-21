@@ -211,18 +211,6 @@
         {% if product.color %}<span>{{ product.color }}</span>{% endif %}
         {% if product.sku and product.index_status == 'pending' %}<span>索引待更新</span>{% endif %}
       </div>
-      <form method="post" action="/products/{{ product.id }}/dimensions" class="dimension-form">
-        <label>长<input name="length" type="number" min="0.01" step="any" value="{{ product.dimension_length or '' }}" required></label>
-        <label>宽<input name="width" type="number" min="0.01" step="any" value="{{ product.dimension_width or '' }}" required></label>
-        <label>高<input name="height" type="number" min="0.01" step="any" value="{{ product.dimension_height or '' }}" required></label>
-        <label>单位<select name="unit"><option value="cm"{% if product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select></label>
-        <button class="button button-secondary" type="submit">保存尺寸</button>
-      </form>
-      {% if not product.dimension_unit %}<p class="alert alert-error">待补尺寸：填写后才能进行 AI 分析。</p>{% endif %}
-      <form method="post" action="/products/{{ product.id }}/images/replace" enctype="multipart/form-data" onsubmit="return confirm('将整组替换现有图片，并要求重新分析，是否继续？')">
-        <label class="field compact"><span>更换整组产品图片</span><input type="file" name="images" accept="image/png,image/jpeg,image/webp" multiple required></label>
-        <button class="button button-secondary" type="submit">更换图片</button>
-      </form>
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 
       <div class="card-actions">
@@ -259,9 +247,49 @@
         <div class="mini-empty">点击“AI 分析”后，结构化产品资料会显示在这里。</div>
         {% endif %}
       </details>
-      <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('移除后：有历史任务的产品将归档，无历史记录的产品将彻底删除。是否继续？')">
-        <button class="button button-danger" type="submit">移除产品</button>
-      </form>
+      <details id="management-{{ product.id }}" class="product-management"{% if not product.dimension_unit %} open{% endif %}>
+        <summary class="product-management-summary">
+          <span>
+            <strong>{{ '请先补充尺寸' if not product.dimension_unit else '管理产品资料' }}</strong>
+            <small>尺寸 · 产品图片 · 移除</small>
+          </span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="product-management-content">
+          <section class="management-section">
+            <div class="management-section-heading"><strong>产品尺寸</strong><small>AI 将按真实比例设计人物手持和镜头构图</small></div>
+            <form method="post" action="/products/{{ product.id }}/dimensions" class="dimension-editor">
+              <label><span>长</span><input name="length" type="number" min="0.01" step="any" value="{{ product.dimension_length or '' }}" required></label>
+              <span class="dimension-times">×</span>
+              <label><span>宽</span><input name="width" type="number" min="0.01" step="any" value="{{ product.dimension_width or '' }}" required></label>
+              <span class="dimension-times">×</span>
+              <label><span>高</span><input name="height" type="number" min="0.01" step="any" value="{{ product.dimension_height or '' }}" required></label>
+              <label class="dimension-unit"><span>单位</span><select name="unit"><option value="cm"{% if product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select></label>
+              <button class="button button-secondary" type="submit">保存尺寸</button>
+            </form>
+            {% if not product.dimension_unit %}<p class="management-warning">填写完整尺寸后才能进行 AI 分析。</p>{% endif %}
+          </section>
+
+          <section class="management-section">
+            <div class="management-section-heading"><strong>产品图片</strong><small>新图片会整组替换现有图片，并要求重新分析</small></div>
+            <form class="replacement-form" method="post" action="/products/{{ product.id }}/images/replace" enctype="multipart/form-data" onsubmit="return confirm('将整组替换现有图片，并要求重新分析，是否继续？')">
+              <label class="compact-upload-zone">
+                <input type="file" name="images" accept="image/png,image/jpeg,image/webp" multiple required data-file-caption="replacement-caption-{{ product.id }}" data-empty-caption="支持 PNG · JPEG · WebP，可多选">
+                <strong>点击选择或拖入新图片</strong>
+                <small id="replacement-caption-{{ product.id }}">支持 PNG · JPEG · WebP，可多选</small>
+              </label>
+              <button class="button button-secondary" type="submit">替换全部图片</button>
+            </form>
+          </section>
+
+          <footer class="danger-zone">
+            <span><strong>移除产品</strong><small>有历史任务时归档，否则彻底删除</small></span>
+            <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('移除后：有历史任务的产品将归档，无历史记录的产品将彻底删除。是否继续？')">
+              <button class="button button-danger" type="submit">移除产品</button>
+            </form>
+          </footer>
+        </div>
+      </details>
       {% endif %}
     </div>
   </article>

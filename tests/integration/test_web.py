@@ -197,6 +197,23 @@ def test_remove_and_restore_referenced_product_from_web(app_services) -> None:
     assert product_id in {row["id"] for row in app_services.products.list_all()}
 
 
+def test_product_management_is_collapsed_unless_dimensions_are_missing(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    complete_id = app_services.create_confirmed_product("Complete", [png()])
+    missing_id = app_services.products.create(
+        "Missing", "", sku="MISSING-SIZE", family_name="Missing"
+    )
+
+    page = client.get("/products?workspace=1")
+
+    assert f'id="management-{complete_id}" class="product-management"' in page.text
+    assert f'id="management-{missing_id}" class="product-management" open' in page.text
+    assert "管理产品资料" in page.text
+    assert "请先补充尺寸" in page.text
+    assert "替换全部图片" in page.text
+    assert 'class="danger-zone"' in page.text
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"
