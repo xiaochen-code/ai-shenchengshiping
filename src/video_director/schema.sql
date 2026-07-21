@@ -181,6 +181,18 @@ ON batch_items(batch_id, match_status);
 CREATE INDEX IF NOT EXISTS idx_batch_items_product
 ON batch_items(product_id);
 
+CREATE TABLE IF NOT EXISTS product_analysis_jobs (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES products(id),
+    status TEXT NOT NULL,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_analysis_jobs_status
+ON product_analysis_jobs(status, created_at);
+
 CREATE TABLE IF NOT EXISTS prompt_presets (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,

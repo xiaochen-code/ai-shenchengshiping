@@ -52,6 +52,7 @@
       </tr>
     {% endfor %}</tbody>
   </table></div>
+  <label class="analysis-opt-in"><input type="checkbox" name="analyze_after_import" value="1"><span><strong>导入后排队 AI 分析</strong><small>默认不勾选；预计每个成功产品约 ¥{{ '%.2f'|format(limits.cost_breakdown_cny[0].cost_cny) }}，分析失败不会删除已导入产品。</small></span></label>
   <div class="form-actions"><button class="button button-primary" type="submit">确认导入有效产品</button></div>
 </form>
 {% endif %}

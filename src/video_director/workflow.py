@@ -35,12 +35,14 @@ class Worker:
         store,
         lease_seconds: int = 1200,
         batch_scheduler=None,
+        analysis_queue=None,
     ) -> None:
         self.runs = runs
         self.handlers = handlers
         self.store = store
         self.lease_seconds = lease_seconds
         self.batch_scheduler = batch_scheduler
+        self.analysis_queue = analysis_queue
         self.owner = f"{socket.gethostname()}-{uuid.uuid4()}"
 
     def run_once(self) -> bool:
@@ -49,7 +51,7 @@ class Worker:
             self.batch_scheduler.tick()
         claimed = self.runs.claim_next(self.owner, self.lease_seconds)
         if claimed is None:
-            return False
+            return bool(self.analysis_queue and self.analysis_queue.run_one())
         try:
             self.handlers[claimed["stage_name"]](claimed["run_id"])
             self.runs.complete_stage(claimed["run_id"], claimed["stage_name"])

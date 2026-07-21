@@ -31,6 +31,7 @@ from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.prompt_presets import PromptPresetRepository
 from video_director.product_folder_import import ProductFolderImporter
+from video_director.product_analysis_queue import ProductAnalysisQueue
 from video_director.providers.errors import TransientProviderError
 from video_director.quick_batch import (
     QuickBatchService,
@@ -120,6 +121,7 @@ class Services:
     product_index: ProductVectorIndex
     prompt_presets: PromptPresetRepository
     product_folder_importer: ProductFolderImporter
+    product_analysis_queue: ProductAnalysisQueue
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -195,6 +197,8 @@ def build_services(
         runs,
         settings.global_batch_concurrency,
     )
+    product_service = ProductService(products, openai)
+    product_analysis_queue = ProductAnalysisQueue(db, product_service, products)
     return Services(
         settings=settings,
         db=db,
@@ -203,13 +207,14 @@ def build_services(
         runs=runs,
         artifacts=artifacts,
         attempts=attempts,
-        product_service=ProductService(products, openai),
+        product_service=product_service,
         worker=Worker(
             runs,
             handlers.mapping(),
             store,
             settings.worker_lease_seconds,
             batch_scheduler,
+            analysis_queue=product_analysis_queue,
         ),
         catalog_importer=CatalogImporter(products, store, settings, image_fetcher),
         batches=batches,
@@ -236,6 +241,7 @@ def build_services(
             ),
             settings.catalog_import_preview_ttl_seconds,
         ),
+        product_analysis_queue=product_analysis_queue,
     )
 
 
@@ -835,6 +841,18 @@ async def confirm_product_folders(request: Request) -> HTMLResponse:
         result = request.app.state.services.product_folder_importer.confirm(
             session_id, edits
         )
+        if form.get("analyze_after_import") == "1":
+            for item in result.items:
+                if item["status"] != "created":
+                    continue
+                try:
+                    request.app.state.services.product_analysis_queue.enqueue(
+                        str(item["product_id"])
+                    )
+                    item["analysis_queue_status"] = "queued"
+                except ValueError as error:
+                    item["analysis_queue_status"] = "failed"
+                    item["message"] = f"产品已导入；AI 分析排队失败：{error}"
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return product_import_response(

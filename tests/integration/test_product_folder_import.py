@@ -100,3 +100,20 @@ def test_folder_preview_route_renders_editable_rows_and_keeps_table_fallback(loc
     assert 'name="main_image_sha256__' in response.text
     assert "使用表格导入" in response.text
     assert 'action="/products/import"' in response.text
+    assert 'name="analyze_after_import"' in response.text
+    assert "默认不勾选" in response.text
+
+
+def test_product_analysis_queue_is_opt_in_and_processed_independently(local_system) -> None:
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+
+    job_id = services.product_analysis_queue.enqueue(product_id)
+    assert job_id
+    assert services.worker.run_once() is True
+
+    with services.db.connect() as connection:
+        job = connection.execute(
+            "SELECT status FROM product_analysis_jobs WHERE id=?", (job_id,)
+        ).fetchone()
+    assert job["status"] == "succeeded"
