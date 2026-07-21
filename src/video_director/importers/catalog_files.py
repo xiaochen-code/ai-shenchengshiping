@@ -10,6 +10,7 @@ from video_director.catalog import CatalogImportIssue, CatalogRow
 
 HEADERS = (
     "SKU", "产品名称", "系列", "品牌", "型号", "颜色", "规格JSON",
+    "长度", "宽度", "高度", "尺寸单位",
     "系列共用卖点", "系列禁用声明", "别名", "图片", "产品备注",
 )
 SIMPLE_HEADERS = ("SKU", "产品名称", "图片")
@@ -28,6 +29,15 @@ def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
         for key, value in attributes.items()
     ):
         raise ValueError("规格JSON必须是字符串键值对象")
+    raw_dimensions = [values.get("长度"), values.get("宽度"), values.get("高度"), values.get("尺寸单位")]
+    dimensions = None
+    if any(value not in (None, "") for value in raw_dimensions):
+        if not all(value not in (None, "") for value in raw_dimensions):
+            raise ValueError("长度、宽度、高度和尺寸单位必须同时填写")
+        dimensions = {
+            "length": values["长度"], "width": values["宽度"],
+            "height": values["高度"], "unit": str(values["尺寸单位"]).lower(),
+        }
     return CatalogRow(
         source_row=source_row,
         sku=str(values.get("SKU") or "").strip(),
@@ -36,6 +46,7 @@ def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
         brand=str(values.get("品牌") or "").strip(),
         model_number=str(values.get("型号") or "").strip(),
         color=str(values.get("颜色") or "").strip(),
+        dimensions=dimensions,
         variant_attributes=attributes,
         family_selling_points=_split(values.get("系列共用卖点")),
         family_forbidden_claims=_split(values.get("系列禁用声明")),
@@ -115,6 +126,7 @@ def _build_template(headers: tuple[str, ...], sample: tuple[str, ...]) -> bytes:
             ("产品名称", "必填；系列留空时自动使用产品名称"),
             ("图片", "填写 ZIP 内文件名或公开 HTTPS 地址；文件名需同时上传 ZIP"),
             ("规格JSON", "可选；留空按空规格处理"),
+            ("长度/宽度/高度/尺寸单位", "AI 分析前必填；单位仅支持 mm 或 cm"),
         ],
     )
     output = BytesIO()
@@ -134,7 +146,8 @@ def build_catalog_template() -> bytes:
         HEADERS,
         (
             "HD-PINK-01", "粉色吹风机", "便携吹风机", "ORIGO", "HD01",
-            "粉色", '{"voltage":"220V"}', "便携", "禁止编造功率",
+            "粉色", '{"voltage":"220V"}', 25, 8, 10, "cm",
+            "便携", "禁止编造功率",
             "PINK-DRYER", "HD-PINK-01__01.png", "禁止编造未提供参数",
         ),
     )

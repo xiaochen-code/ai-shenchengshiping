@@ -154,6 +154,10 @@
     <label class="field"><span>品牌</span><input name="brand" placeholder="例如：ORIGO"></label>
     <label class="field"><span>型号</span><input name="model_number" placeholder="例如：HD01"></label>
     <label class="field"><span>颜色</span><input name="color" placeholder="例如：粉色"></label>
+    <label class="field"><span>长度 <em>*</em></span><input name="length" type="number" min="0.01" step="any" required></label>
+    <label class="field"><span>宽度 <em>*</em></span><input name="width" type="number" min="0.01" step="any" required></label>
+    <label class="field"><span>高度 <em>*</em></span><input name="height" type="number" min="0.01" step="any" required></label>
+    <label class="field"><span>尺寸单位 <em>*</em></span><select name="unit" required><option value="cm" selected>cm</option><option value="mm">mm</option></select></label>
     <label class="field">
       <span>产品事实与禁用宣称</span>
       <textarea name="user_notes" placeholder="只填写确定事实；不确定的容量、材质或功能请明确标注禁用。"></textarea>
@@ -203,6 +207,14 @@
         {% if product.color %}<span>{{ product.color }}</span>{% endif %}
         {% if product.sku and product.index_status == 'pending' %}<span>索引待更新</span>{% endif %}
       </div>
+      <form method="post" action="/products/{{ product.id }}/dimensions" class="dimension-form">
+        <label>长<input name="length" type="number" min="0.01" step="any" value="{{ product.dimension_length or '' }}" required></label>
+        <label>宽<input name="width" type="number" min="0.01" step="any" value="{{ product.dimension_width or '' }}" required></label>
+        <label>高<input name="height" type="number" min="0.01" step="any" value="{{ product.dimension_height or '' }}" required></label>
+        <label>单位<select name="unit"><option value="cm"{% if product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select></label>
+        <button class="button button-secondary" type="submit">保存尺寸</button>
+      </form>
+      {% if not product.dimension_unit %}<p class="alert alert-error">待补尺寸：填写后才能进行 AI 分析。</p>{% endif %}
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 
       <div class="card-actions">
@@ -211,7 +223,7 @@
               data-submit-message="AI 正在读取产品图片并整理资料，请勿重复点击。"
               data-status-target="product-status-{{ product.id }}"
               data-running-status="正在分析">
-          <button class="button button-secondary" type="submit">
+          <button class="button button-secondary" type="submit"{% if not product.dimension_unit %} disabled title="请先填写产品长、宽、高和单位"{% endif %}>
             <svg viewBox="0 0 24 24"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3ZM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/></svg>
             {{ '重新分析' if product.analysis_json else 'AI 分析' }} · 预估 ¥{{ '%.2f' | format(cost_by_key.product_analysis) }}
           </button>

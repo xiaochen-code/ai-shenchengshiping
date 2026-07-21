@@ -29,6 +29,7 @@ class CatalogRow(BaseModel):
     brand: str = Field(default="", max_length=120)
     model_number: str = Field(default="", max_length=120)
     color: str = Field(default="", max_length=120)
+    dimensions: ProductDimensions | None = None
     variant_attributes: dict[str, str] = Field(default_factory=dict)
     family_selling_points: list[str] = Field(default_factory=list)
     family_forbidden_claims: list[str] = Field(default_factory=list)

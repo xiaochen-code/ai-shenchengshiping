@@ -141,6 +141,30 @@ def test_product_requires_a_decodable_image(app_services) -> None:
     assert response.status_code == 422
 
 
+def test_dimension_route_saves_values_and_resets_analysis(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Cup", [png()])
+
+    response = client.post(
+        f"/products/{product_id}/dimensions",
+        data={"length": "30", "width": "9", "height": "11", "unit": "cm"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    product = app_services.products.get(product_id)
+    assert product["dimension_length"] == 30
+    assert product["analysis_status"] == "draft"
+
+
+def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.products.create("Cup", "", sku="NO-SIZE", family_name="Cup")
+    response = client.post(f"/products/{product_id}/analyze")
+    assert response.status_code == 422
+    assert "请先填写产品长、宽、高和单位" in response.text
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"

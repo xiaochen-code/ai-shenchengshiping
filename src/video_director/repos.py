@@ -248,6 +248,15 @@ class ProductRepository:
                 )
                 created = False
             self._replace_aliases(connection, product_id, row.aliases)
+            if row.dimensions is not None:
+                connection.execute(
+                    """UPDATE products SET dimension_length=?,dimension_width=?,
+                       dimension_height=?,dimension_unit=?,analysis_json=NULL,
+                       analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                       updated_at=? WHERE id=?""",
+                    (row.dimensions.length, row.dimensions.width, row.dimensions.height,
+                     row.dimensions.unit, timestamp, product_id),
+                )
             return product_id, created
 
     def replace_aliases(self, product_id: str, aliases: list[str]) -> None:
