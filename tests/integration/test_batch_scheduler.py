@@ -127,11 +127,16 @@ def test_scheduler_restart_respects_existing_bindings(local_system) -> None:
 def test_scheduler_creates_run_for_unbound_manual_match(local_system) -> None:
     services = local_system.services
     product_id = local_system.create_confirmed_product()
+    with services.db.transaction() as connection:
+        connection.execute(
+            "UPDATE products SET sku=NULL,sku_normalized=NULL WHERE id=?",
+            (product_id,),
+        )
     batch_id = services.batches.create("manual repair", "hash", "product_selection")
     item_id = services.batches.add_item(
         batch_id,
         NormalizedBrief(
-            source_locator="TEST-CUP",
+            source_locator="Cup",
             source_excerpt="Cup",
             raw_fields={},
             creative_request="manual creative",

@@ -28,6 +28,7 @@ def ready_item(
     status: str = "ready",
     confirmed: bool = True,
     image_count: int = 1,
+    has_sku: bool = True,
 ) -> str:
     item_id = batches.add_item(
         batch_id,
@@ -47,14 +48,19 @@ def ready_item(
         )
         connection.execute(
             """INSERT INTO products(
-               id,family_id,name,sku,sku_normalized,analysis_status,confirmed_at,
-               created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)""",
+               id,family_id,name,sku,sku_normalized,dimension_length,
+               dimension_width,dimension_height,dimension_unit,analysis_status,
+               confirmed_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 f"product-{suffix}",
                 f"family-{suffix}",
                 "Product",
-                f"SKU-{suffix}",
-                f"SKU-{suffix}",
+                f"SKU-{suffix}" if has_sku else None,
+                f"SKU-{suffix}" if has_sku else None,
+                25,
+                8,
+                10,
+                "cm",
                 "confirmed" if confirmed else "analyzed",
                 "now" if confirmed else None,
                 "now",
@@ -92,6 +98,7 @@ def ready_item(
         ({"image_count": 0}, "image"),
         ({"confirmed": False}, "confirmed"),
         ({"status": "review_required"}, "match"),
+        ({"has_sku": False}, "SKU"),
     ],
 )
 def test_preview_rejects_ineligible_items(
@@ -119,6 +126,24 @@ def test_preview_requires_a_nonempty_selection(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="selected"):
         BatchBudgetService(database, batches, settings(tmp_path)).preview(batch_id, [])
+
+
+def test_manual_match_without_sku_is_eligible_and_previewable(tmp_path: Path) -> None:
+    database = Database(tmp_path / "app.db")
+    database.migrate()
+    batches = BatchRepository(database)
+    batch_id = batches.create("manual repair", "hash", "product_selection")
+    item_id = ready_item(
+        database,
+        batches,
+        batch_id,
+        status="matched_manual",
+        has_sku=False,
+    )
+    service = BatchBudgetService(database, batches, settings(tmp_path))
+
+    assert service.eligible_item_ids(batch_id) == [item_id]
+    assert service.preview(batch_id, [item_id]).selected_count == 1
 
 
 def test_confirm_calculates_exact_current_total_and_rejects_low_budget(

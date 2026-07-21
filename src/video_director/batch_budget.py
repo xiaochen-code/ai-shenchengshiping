@@ -58,7 +58,10 @@ class BatchBudgetService:
         for row in rows:
             if row["match_status"] not in {"ready", "matched_auto", "matched_manual"}:
                 raise ValueError("selected item match is not ready")
-            if row["sku_normalized"] is None:
+            if (
+                row["match_status"] != "matched_manual"
+                and row["sku_normalized"] is None
+            ):
                 raise ValueError("selected item has no concrete SKU")
             if row["analysis_status"] != "confirmed" or row["confirmed_at"] is None:
                 raise ValueError("selected item product is not confirmed")
@@ -86,7 +89,10 @@ class BatchBudgetService:
                      AND bi.match_status IN ('ready','matched_auto','matched_manual')
                      AND p.analysis_status='confirmed'
                      AND p.confirmed_at IS NOT NULL
-                     AND p.sku_normalized IS NOT NULL
+                     AND (
+                         bi.match_status='matched_manual'
+                         OR p.sku_normalized IS NOT NULL
+                     )
                      AND EXISTS(
                          SELECT 1 FROM product_images pi WHERE pi.product_id=p.id
                      )

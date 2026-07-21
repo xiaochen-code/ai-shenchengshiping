@@ -59,7 +59,10 @@ class BatchScheduler:
                          AND bi.match_status IN ('ready','matched_auto','matched_manual')
                          AND p.analysis_status='confirmed'
                          AND p.confirmed_at IS NOT NULL
-                         AND p.sku_normalized IS NOT NULL
+                         AND (
+                             bi.match_status='matched_manual'
+                             OR p.sku_normalized IS NOT NULL
+                         )
                          AND EXISTS(
                              SELECT 1 FROM product_images pi
                              WHERE pi.product_id=p.id
