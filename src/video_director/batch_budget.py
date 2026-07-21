@@ -56,7 +56,7 @@ class BatchBudgetService:
         if len(rows) != len(unique_ids):
             raise ValueError("selected batch item was not found")
         for row in rows:
-            if row["match_status"] not in {"ready", "matched_auto"}:
+            if row["match_status"] not in {"ready", "matched_auto", "matched_manual"}:
                 raise ValueError("selected item match is not ready")
             if row["sku_normalized"] is None:
                 raise ValueError("selected item has no concrete SKU")
@@ -83,7 +83,7 @@ class BatchBudgetService:
                 """SELECT bi.id FROM batch_items bi
                    JOIN products p ON p.id=bi.product_id
                    WHERE bi.batch_id=?
-                     AND bi.match_status IN ('ready','matched_auto')
+                     AND bi.match_status IN ('ready','matched_auto','matched_manual')
                      AND p.analysis_status='confirmed'
                      AND p.confirmed_at IS NOT NULL
                      AND p.sku_normalized IS NOT NULL

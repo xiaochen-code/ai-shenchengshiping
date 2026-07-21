@@ -1,9 +1,13 @@
 from dataclasses import dataclass
+from datetime import datetime
 from math import isfinite
 import sqlite3
 
+from video_director.batch_repos import BatchRepository
+from video_director.batches import NormalizedBrief
 from video_director.config import Settings
 from video_director.db import Database
+from video_director.repos import ProductRepository, RunRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,9 +46,18 @@ class QuickBatchValidationError(ValueError):
 
 
 class QuickBatchService:
-    def __init__(self, db: Database, settings: Settings) -> None:
+    def __init__(
+        self,
+        db: Database,
+        settings: Settings,
+        products: ProductRepository | None = None,
+        runs: RunRepository | None = None,
+    ) -> None:
         self.db = db
         self.settings = settings
+        self.products = products or ProductRepository(db)
+        self.runs = runs or RunRepository(db)
+        self.batches = BatchRepository(db)
 
     def preview(self, product_ids: list[str]) -> QuickBatchPreview:
         unique_ids = list(dict.fromkeys(product_ids))
@@ -64,6 +77,86 @@ class QuickBatchService:
             estimated_total_cost=round(len(products) * per_item, 2),
             concurrency_limit=self.settings.default_batch_concurrency,
         )
+
+    def start(
+        self,
+        product_ids: list[str],
+        global_creative_request: str,
+        per_product_creative_requests: dict[str, str],
+        budget_limit: float,
+        concurrency_limit: int,
+    ) -> str:
+        unique_ids = list(dict.fromkeys(product_ids))
+        if not unique_ids:
+            raise ValueError("请至少选择一个可生成产品")
+        if len(unique_ids) > self.settings.batch_max_items:
+            raise ValueError(
+                f"一次最多选择 {self.settings.batch_max_items} 个产品，"
+                f"不能超过 {self.settings.batch_max_items}"
+            )
+        with self.db.transaction() as connection:
+            products = self._validated_products(connection, unique_ids)
+            estimated_cost_per_item = self.settings.estimated_run_cost_cny
+            estimated_total_cost = round(
+                len(products) * estimated_cost_per_item,
+                2,
+            )
+            if not isfinite(budget_limit) or budget_limit < estimated_total_cost:
+                raise ValueError("预算上限低于当前预估")
+            if (
+                type(concurrency_limit) is not int
+                or concurrency_limit < 1
+                or concurrency_limit > self.settings.global_batch_concurrency
+            ):
+                raise ValueError(
+                    f"并发必须为 1 到 {self.settings.global_batch_concurrency} 之间的整数"
+                )
+            source_name = (
+                f"产品库快速批次 · {datetime.now().astimezone():%Y-%m-%d %H:%M}"
+            )
+            batch_id = self.batches.create_quick_in_transaction(
+                connection,
+                source_name,
+                estimated_cost_per_item,
+                estimated_total_cost,
+                budget_limit,
+                concurrency_limit,
+            )
+            global_request = global_creative_request.strip()
+            for product in products:
+                request = (
+                    per_product_creative_requests.get(product.id, "").strip()
+                    or global_request
+                )
+                item_id = self.batches.add_quick_item_in_transaction(
+                    connection,
+                    batch_id,
+                    product.id,
+                    NormalizedBrief(
+                        source_locator=product.sku or product.name,
+                        source_excerpt=product.name,
+                        raw_fields={"product_id": product.id},
+                        sku=product.sku,
+                        product_name=product.name,
+                        creative_request=request,
+                    ),
+                )
+                snapshot = self.products.snapshot_in_transaction(
+                    connection,
+                    product.id,
+                )
+                run_id = self.runs.create_in_transaction(
+                    connection,
+                    product.id,
+                    snapshot,
+                    request,
+                )
+                self.batches.bind_quick_run_in_transaction(
+                    connection,
+                    item_id,
+                    run_id,
+                )
+        return batch_id
 
     def _validated_products(
         self, connection: sqlite3.Connection, product_ids: list[str]

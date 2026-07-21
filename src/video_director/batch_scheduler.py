@@ -56,7 +56,7 @@ class BatchScheduler:
                        FROM batch_items bi
                        JOIN products p ON p.id=bi.product_id
                        WHERE bi.batch_id=? AND bi.selected=1 AND bi.run_id IS NULL
-                         AND bi.match_status IN ('ready','matched_auto')
+                         AND bi.match_status IN ('ready','matched_auto','matched_manual')
                          AND p.analysis_status='confirmed'
                          AND p.confirmed_at IS NOT NULL
                          AND p.sku_normalized IS NOT NULL

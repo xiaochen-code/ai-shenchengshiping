@@ -36,6 +36,42 @@ class BatchRepository:
             )
         return batch_id
 
+    def create_quick_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        source_name: str,
+        estimated_cost_per_item: float,
+        estimated_total_cost: float,
+        budget_limit: float,
+        concurrency_limit: int,
+    ) -> str:
+        batch_id = str(uuid.uuid4())
+        timestamp = now()
+        source_sha256 = hashlib.sha256(source_name.encode("utf-8")).hexdigest()
+        connection.execute(
+            """INSERT INTO batches(
+               id,source_name,source_sha256,import_type,status,total_items,
+               estimated_cost_per_item,estimated_total_cost,budget_limit,
+               concurrency_limit,started_at,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                batch_id,
+                source_name,
+                source_sha256,
+                "product_selection",
+                "running",
+                0,
+                estimated_cost_per_item,
+                estimated_total_cost,
+                budget_limit,
+                concurrency_limit,
+                timestamp,
+                timestamp,
+                timestamp,
+            ),
+        )
+        return batch_id
+
     def add_item(self, batch_id: str, brief: NormalizedBrief) -> str:
         item_id = str(uuid.uuid4())
         timestamp = now()
@@ -66,6 +102,59 @@ class BatchRepository:
                 (timestamp, batch_id),
             )
         return item_id
+
+    def add_quick_item_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        batch_id: str,
+        product_id: str,
+        brief: NormalizedBrief,
+    ) -> str:
+        item_id = str(uuid.uuid4())
+        timestamp = now()
+        normalized_json = brief.model_dump_json()
+        content_sha256 = hashlib.sha256(normalized_json.encode("utf-8")).hexdigest()
+        connection.execute(
+            """INSERT INTO batch_items(
+               id,batch_id,source_locator,source_excerpt,raw_fields_json,
+               normalized_json,content_sha256,parse_status,match_status,
+               product_id,selected,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                item_id,
+                batch_id,
+                brief.source_locator,
+                brief.source_excerpt,
+                json.dumps(brief.raw_fields, ensure_ascii=False, sort_keys=True),
+                normalized_json,
+                content_sha256,
+                "parsed",
+                "matched_manual",
+                product_id,
+                1,
+                timestamp,
+                timestamp,
+            ),
+        )
+        connection.execute(
+            "UPDATE batches SET total_items=total_items+1,updated_at=? WHERE id=?",
+            (timestamp, batch_id),
+        )
+        return item_id
+
+    def bind_quick_run_in_transaction(
+        self,
+        connection: sqlite3.Connection,
+        item_id: str,
+        run_id: str,
+    ) -> None:
+        changed = connection.execute(
+            """UPDATE batch_items SET run_id=?,generation_status='queued',updated_at=?
+               WHERE id=? AND run_id IS NULL""",
+            (run_id, now(), item_id),
+        ).rowcount
+        if changed != 1:
+            raise RuntimeError("batch item run binding was lost")
 
     def save_match(self, item_id: str, decision: MatchDecision) -> None:
         with self.db.transaction() as connection:
@@ -184,7 +273,7 @@ class BatchRepository:
         with self.db.transaction() as connection:
             rows = connection.execute(
                 f"""SELECT id FROM batch_items WHERE batch_id=? AND id IN ({placeholders})
-                    AND match_status IN ('ready','matched_auto')""",
+                    AND match_status IN ('ready','matched_auto','matched_manual')""",
                 (batch_id, *item_ids),
             ).fetchall()
             if {str(row["id"]) for row in rows} != set(item_ids):

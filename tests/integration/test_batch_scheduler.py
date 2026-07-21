@@ -122,3 +122,36 @@ def test_scheduler_restart_respects_existing_bindings(local_system) -> None:
     restarted = BatchScheduler(services.db, services.products, services.runs, 2)
     assert restarted.tick() == []
     assert len(bound_items(local_system, batch_id)) == 2
+
+
+def test_scheduler_creates_run_for_unbound_manual_match(local_system) -> None:
+    services = local_system.services
+    product_id = local_system.create_confirmed_product()
+    batch_id = services.batches.create("manual repair", "hash", "product_selection")
+    item_id = services.batches.add_item(
+        batch_id,
+        NormalizedBrief(
+            source_locator="TEST-CUP",
+            source_excerpt="Cup",
+            raw_fields={},
+            creative_request="manual creative",
+        ),
+    )
+    with services.db.transaction() as connection:
+        connection.execute(
+            """UPDATE batch_items SET match_status='matched_manual',product_id=?,
+               selected=1 WHERE id=?""",
+            (product_id, item_id),
+        )
+        connection.execute(
+            """UPDATE batches SET status='running',concurrency_limit=1,
+               started_at='now' WHERE id=?""",
+            (batch_id,),
+        )
+
+    created = services.batch_scheduler.tick()
+
+    assert len(created) == 1
+    item = services.batches.get_item(item_id)
+    assert item["run_id"] == created[0]
+    assert services.runs.get(created[0])["creative_request"] == "manual creative"
