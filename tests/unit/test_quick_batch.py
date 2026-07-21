@@ -1,0 +1,171 @@
+from pathlib import Path
+
+import pytest
+from pydantic import SecretStr
+
+from video_director.config import Settings
+from video_director.db import Database
+from video_director.quick_batch import QuickBatchService, QuickBatchValidationError
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(
+        data_dir=tmp_path / "data",
+        openai_api_key=SecretStr("x"),
+        ark_api_key=SecretStr("y"),
+        _env_file=None,
+    )
+
+
+@pytest.fixture
+def database(tmp_path: Path) -> Database:
+    value = Database(tmp_path / "app.db")
+    value.migrate()
+    return value
+
+
+@pytest.fixture
+def product_factory(database: Database):
+    created = 0
+
+    def create(mutation: str = "confirmed") -> str:
+        nonlocal created
+        created += 1
+        product_id = f"product-{created}"
+        with database.transaction() as connection:
+            connection.execute(
+                """INSERT INTO product_families(
+                   id,name,name_normalized,created_at,updated_at
+                   ) VALUES(?,?,?,?,?)""",
+                (f"family-{created}", f"Product {created}", f"PRODUCT {created}", "now", "now"),
+            )
+            connection.execute(
+                """INSERT INTO products(
+                   id,family_id,name,sku,sku_normalized,dimension_length,
+                   dimension_width,dimension_height,dimension_unit,analysis_status,
+                   confirmed_at,archived_at,created_at,updated_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    product_id,
+                    f"family-{created}",
+                    f"Product {created}",
+                    f"SKU-{created}",
+                    f"SKU-{created}",
+                    25,
+                    8,
+                    10,
+                    "cm",
+                    "confirmed",
+                    "now",
+                    "now" if mutation == "archive" else None,
+                    "now",
+                    "now",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO product_images(
+                   id,product_id,relative_path,sort_order,mime_type,width,height,
+                   size_bytes,sha256,created_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    f"image-{created}",
+                    product_id,
+                    f"products/{created}/0.png",
+                    0,
+                    "image/png",
+                    64,
+                    64,
+                    10,
+                    f"sha-{created}",
+                    "now",
+                ),
+            )
+            if mutation == "draft":
+                connection.execute(
+                    "UPDATE products SET analysis_status='draft',confirmed_at=NULL WHERE id=?",
+                    (product_id,),
+                )
+            elif mutation == "analyzed":
+                connection.execute(
+                    "UPDATE products SET analysis_status='analyzed',confirmed_at=NULL WHERE id=?",
+                    (product_id,),
+                )
+            elif mutation == "remove_dimensions":
+                connection.execute(
+                    """UPDATE products SET dimension_length=NULL,dimension_width=NULL,
+                       dimension_height=NULL,dimension_unit=NULL WHERE id=?""",
+                    (product_id,),
+                )
+            elif mutation == "remove_images":
+                connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+        return product_id
+
+    return create
+
+
+@pytest.fixture
+def quick_service(database: Database, settings: Settings) -> QuickBatchService:
+    return QuickBatchService(database, settings)
+
+
+@pytest.fixture
+def confirmed_products(product_factory) -> tuple[str, str]:
+    return product_factory(), product_factory()
+
+
+def test_preview_deduplicates_in_first_seen_order(quick_service, confirmed_products):
+    first, second = confirmed_products
+
+    preview = quick_service.preview([second, first, second])
+
+    assert [product.id for product in preview.products] == [second, first]
+    assert preview.selected_count == 2
+    assert preview.estimated_cost_per_item == quick_service.settings.estimated_run_cost_cny
+    assert preview.estimated_total_cost == round(
+        2 * quick_service.settings.estimated_run_cost_cny, 2
+    )
+    assert preview.concurrency_limit == quick_service.settings.default_batch_concurrency
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("archive", "已归档"),
+        ("draft", "待 AI 分析"),
+        ("analyzed", "待人工确认"),
+        ("remove_dimensions", "待补尺寸"),
+        ("remove_images", "缺少图片"),
+    ],
+)
+def test_preview_reports_each_ineligible_product(
+    quick_service, product_factory, mutation, message
+):
+    product_id = product_factory(mutation)
+
+    with pytest.raises(QuickBatchValidationError) as captured:
+        quick_service.preview([product_id])
+
+    assert captured.value.issues[0].product_id == product_id
+    assert message in captured.value.issues[0].reason
+
+
+def test_preview_rejects_empty_and_over_limit(quick_service, confirmed_products):
+    with pytest.raises(ValueError, match="请至少选择一个可生成产品"):
+        quick_service.preview([])
+    quick_service.settings = quick_service.settings.model_copy(
+        update={"batch_max_items": 1}
+    )
+    with pytest.raises(ValueError, match="不能超过 1"):
+        quick_service.preview(confirmed_products)
+
+
+def test_preview_reports_missing_product(product_factory, quick_service):
+    existing_id = product_factory()
+
+    with pytest.raises(QuickBatchValidationError) as captured:
+        quick_service.preview(["missing", existing_id])
+
+    assert [(issue.product_id, issue.reason) for issue in captured.value.issues] == [
+        ("missing", "产品不存在")
+    ]

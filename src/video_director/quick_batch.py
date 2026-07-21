@@ -1,0 +1,130 @@
+from dataclasses import dataclass
+import sqlite3
+
+from video_director.config import Settings
+from video_director.db import Database
+
+
+@dataclass(frozen=True, slots=True)
+class QuickBatchProduct:
+    id: str
+    sku: str
+    name: str
+    dimension_label: str
+    thumbnail_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class QuickBatchPreview:
+    products: tuple[QuickBatchProduct, ...]
+    selected_count: int
+    estimated_cost_per_item: float
+    estimated_total_cost: float
+    concurrency_limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class QuickBatchIssue:
+    product_id: str
+    product_name: str
+    reason: str
+
+
+class QuickBatchValidationError(ValueError):
+    def __init__(self, issues: list[QuickBatchIssue]) -> None:
+        self.issues = tuple(issues)
+        super().__init__(
+            "；".join(
+                f"{item.product_name or item.product_id}：{item.reason}" for item in issues
+            )
+        )
+
+
+class QuickBatchService:
+    def __init__(self, db: Database, settings: Settings) -> None:
+        self.db = db
+        self.settings = settings
+
+    def preview(self, product_ids: list[str]) -> QuickBatchPreview:
+        unique_ids = list(dict.fromkeys(product_ids))
+        if not unique_ids:
+            raise ValueError("请至少选择一个可生成产品")
+        if len(unique_ids) > self.settings.batch_max_items:
+            raise ValueError(f"一次最多选择 {self.settings.batch_max_items} 个产品，不能超过 {self.settings.batch_max_items}")
+        with self.db.connect() as connection:
+            products = self._validated_products(connection, unique_ids)
+        per_item = self.settings.estimated_run_cost_cny
+        return QuickBatchPreview(
+            products=tuple(products),
+            selected_count=len(products),
+            estimated_cost_per_item=per_item,
+            estimated_total_cost=round(len(products) * per_item, 2),
+            concurrency_limit=self.settings.default_batch_concurrency,
+        )
+
+    def _validated_products(
+        self, connection: sqlite3.Connection, product_ids: list[str]
+    ) -> list[QuickBatchProduct]:
+        placeholders = ",".join("?" for _ in product_ids)
+        rows = connection.execute(
+            f"""SELECT p.id,p.name,p.sku,p.dimension_length,p.dimension_width,
+               p.dimension_height,p.dimension_unit,p.archived_at,p.analysis_status,
+               p.confirmed_at,COUNT(pi.id) AS image_count
+               FROM products p
+               LEFT JOIN product_images pi ON pi.product_id=p.id
+               WHERE p.id IN ({placeholders})
+               GROUP BY p.id""",
+            product_ids,
+        ).fetchall()
+        by_id = {str(row["id"]): row for row in rows}
+        issues: list[QuickBatchIssue] = []
+        products: list[QuickBatchProduct] = []
+        for product_id in product_ids:
+            row = by_id.get(product_id)
+            if row is None:
+                issues.append(QuickBatchIssue(product_id, "", "产品不存在"))
+                continue
+            reasons = self._ineligibility_reasons(row)
+            if reasons:
+                issues.append(
+                    QuickBatchIssue(str(row["id"]), str(row["name"]), "；".join(reasons))
+                )
+                continue
+            products.append(
+                QuickBatchProduct(
+                    id=str(row["id"]),
+                    sku=str(row["sku"] or ""),
+                    name=str(row["name"]),
+                    dimension_label=(
+                        f"{row['dimension_length']:g} × {row['dimension_width']:g} × "
+                        f"{row['dimension_height']:g} {row['dimension_unit']}"
+                    ),
+                    thumbnail_url=f"/products/{row['id']}/thumbnail",
+                )
+            )
+        if issues:
+            raise QuickBatchValidationError(issues)
+        return products
+
+    @staticmethod
+    def _ineligibility_reasons(row: sqlite3.Row) -> list[str]:
+        reasons: list[str] = []
+        if row["archived_at"] is not None:
+            reasons.append("已归档")
+        if row["analysis_status"] == "draft":
+            reasons.append("待 AI 分析")
+        elif row["analysis_status"] != "confirmed" or row["confirmed_at"] is None:
+            reasons.append("待人工确认")
+        if not all(
+            row[key] is not None
+            for key in (
+                "dimension_length",
+                "dimension_width",
+                "dimension_height",
+                "dimension_unit",
+            )
+        ):
+            reasons.append("待补尺寸")
+        if int(row["image_count"] or 0) < 1:
+            reasons.append("缺少图片")
+        return reasons
