@@ -95,6 +95,8 @@ def test_start_creates_bound_runs_with_resolved_preferences(local_system):
         local_system.services.runs.get(str(item["run_id"])) for item in items
     ]
     assert [run["product_id"] for run in runs] == [first, second]
+    assert [run["status"] for run in runs] == ["waiting", "waiting"]
+    assert local_system.services.runs.claim_next("worker-before-tick", 60) is None
     assert [
         json.loads(str(run["product_snapshot_json"]))["id"] for run in runs
     ] == [first, second]

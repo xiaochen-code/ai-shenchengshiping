@@ -2,7 +2,7 @@
 {% block title %}生成任务 · 欧智{% endblock %}
 {% block content %}
 {% set completed_count = (runs | selectattr('status', 'equalto', 'completed') | list | length) + (runs | selectattr('status', 'equalto', 'completed_with_warnings') | list | length) %}
-{% set running_count = (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
+{% set running_count = (runs | selectattr('status', 'equalto', 'waiting') | list | length) + (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
 {% set failed_count = (runs | selectattr('status', 'equalto', 'failed') | list | length) + (runs | selectattr('status', 'equalto', 'submission_unknown') | list | length) %}
 <header class="page-heading">
   <div>

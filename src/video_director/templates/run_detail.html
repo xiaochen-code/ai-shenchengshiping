@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}任务 {{ run.id[:8] }} · 欧智{% endblock %}
-{% block head %}{% if run.status in ['queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block head %}{% if run.status in ['waiting', 'queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
 <header class="page-heading task-heading">
   <div>

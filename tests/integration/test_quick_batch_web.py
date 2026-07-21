@@ -119,6 +119,7 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
     assert captured_overrides == {product_id: "专属偏好"}
     run = services.runs.list_recent()[0]
     assert run["creative_request"] == "专属偏好"
+    assert run["status"] == "queued"
 
 
 def test_quick_start_duplicate_submit_redirects_to_original_batch(local_system):
@@ -228,6 +229,29 @@ def test_conflicting_quick_start_key_is_replaced_on_retry_page(local_system):
     )
     assert retried.status_code == 303
     assert quick_batch_counts(services) == (2, 2)
+
+
+def test_waiting_quick_run_is_rendered_as_pending_active_work(local_system):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    batch_id = services.quick_batch.start(
+        [product_id],
+        "",
+        {},
+        services.settings.estimated_run_cost_cny,
+        1,
+        start_key="waiting-ui",
+    )
+    run_id = str(services.batches.list_items(batch_id)[0]["run_id"])
+    client = TestClient(create_app(services))
+
+    runs_page = client.get("/runs")
+    detail_page = client.get(f"/runs/{run_id}")
+
+    assert "等待调度" in runs_page.text
+    assert re.search(r"<strong>1</strong><span>正在生成</span>", runs_page.text)
+    assert "等待调度" in detail_page.text
+    assert '<meta http-equiv="refresh" content="3">' in detail_page.text
 
 
 @pytest.mark.parametrize(

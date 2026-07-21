@@ -183,6 +183,7 @@ class QuickBatchService:
                     product.id,
                     snapshot,
                     request,
+                    initial_status="waiting",
                 )
                 self.batches.bind_quick_run_in_transaction(
                     connection,

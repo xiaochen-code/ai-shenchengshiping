@@ -146,6 +146,25 @@ def test_manual_match_without_sku_is_eligible_and_previewable(tmp_path: Path) ->
     assert service.preview(batch_id, [item_id]).selected_count == 1
 
 
+def test_manual_match_without_sku_is_rejected_for_file_batch(tmp_path: Path) -> None:
+    database = Database(tmp_path / "app.db")
+    database.migrate()
+    batches = BatchRepository(database)
+    batch_id = batches.create("manual repair", "hash", "csv")
+    item_id = ready_item(
+        database,
+        batches,
+        batch_id,
+        status="matched_manual",
+        has_sku=False,
+    )
+    service = BatchBudgetService(database, batches, settings(tmp_path))
+
+    assert service.eligible_item_ids(batch_id) == []
+    with pytest.raises(ValueError, match="concrete SKU"):
+        service.preview(batch_id, [item_id])
+
+
 def test_confirm_calculates_exact_current_total_and_rejects_low_budget(
     tmp_path: Path,
 ) -> None:

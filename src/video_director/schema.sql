@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS batches (
     concurrency_limit INTEGER NOT NULL DEFAULT 2,
     quick_start_key TEXT,
     quick_request_sha256 TEXT,
+    last_scheduled_at TEXT,
     started_at TEXT,
     paused_at TEXT,
     completed_at TEXT,

@@ -85,6 +85,7 @@ STAGE_COST_LABELS = {
 }
 
 STATUS_LABELS = {
+    "waiting": "等待调度",
     "queued": "等待执行",
     "running": "生成中",
     "completed": "已完成",
@@ -392,6 +393,7 @@ async def quick_batch_start(request: Request) -> Response:
             concurrency_limit,
             start_key=start_key,
         )
+        services.batch_scheduler.tick()
     except ValueError as error:
         try:
             preview = services.quick_batch.preview(product_ids)

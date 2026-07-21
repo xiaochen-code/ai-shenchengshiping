@@ -21,7 +21,7 @@ class BatchScheduler:
         self.global_limit = global_limit
 
     def tick(self) -> list[str]:
-        created: list[str] = []
+        scheduled: list[str] = []
         with self.db.transaction() as connection:
             active_global = int(
                 connection.execute(
@@ -30,14 +30,14 @@ class BatchScheduler:
             )
             global_slots = self.global_limit - active_global
             if global_slots <= 0:
-                return created
+                return scheduled
             batches = connection.execute(
-                """SELECT id,concurrency_limit FROM batches
-                   WHERE status='running' ORDER BY created_at,id"""
+                """SELECT id,import_type,concurrency_limit FROM batches
+                   WHERE status='running'
+                   ORDER BY COALESCE(last_scheduled_at,created_at),created_at,id"""
             ).fetchall()
+            batch_states: list[dict[str, object]] = []
             for batch in batches:
-                if global_slots <= 0:
-                    break
                 active_batch = int(
                     connection.execute(
                         """SELECT COUNT(*) FROM batch_items bi
@@ -48,55 +48,101 @@ class BatchScheduler:
                     ).fetchone()[0]
                 )
                 batch_slots = max(0, int(batch["concurrency_limit"]) - active_batch)
-                slots = min(global_slots, batch_slots)
-                if slots <= 0:
-                    continue
-                items = connection.execute(
-                    """SELECT bi.id,bi.product_id,bi.normalized_json
-                       FROM batch_items bi
-                       JOIN products p ON p.id=bi.product_id
-                       WHERE bi.batch_id=? AND bi.selected=1 AND bi.run_id IS NULL
-                         AND bi.match_status IN ('ready','matched_auto','matched_manual')
-                         AND p.analysis_status='confirmed'
-                         AND p.confirmed_at IS NOT NULL
-                         AND (
-                             bi.match_status='matched_manual'
-                             OR p.sku_normalized IS NOT NULL
-                         )
-                         AND EXISTS(
-                             SELECT 1 FROM product_images pi
-                             WHERE pi.product_id=p.id
-                         )
-                       ORDER BY bi.rowid LIMIT ?""",
-                    (batch["id"], slots),
-                ).fetchall()
-                for item in items:
-                    product_id = str(item["product_id"])
-                    brief = NormalizedBrief.model_validate_json(
-                        str(item["normalized_json"])
+                if batch_slots > 0:
+                    batch_states.append({"batch": batch, "slots": batch_slots})
+            while global_slots > 0:
+                made_progress = False
+                for state in batch_states:
+                    if global_slots <= 0:
+                        break
+                    if int(state["slots"]) <= 0:
+                        continue
+                    run_id = self._schedule_one(connection, state["batch"])
+                    if run_id is None:
+                        state["slots"] = 0
+                        continue
+                    scheduled.append(run_id)
+                    timestamp = now()
+                    connection.execute(
+                        """UPDATE batches SET last_scheduled_at=?,updated_at=?
+                           WHERE id=?""",
+                        (timestamp, timestamp, state["batch"]["id"]),
                     )
-                    snapshot = self.products.snapshot_in_transaction(
-                        connection, product_id
-                    )
-                    run_id = self.runs.create_in_transaction(
-                        connection,
-                        product_id,
-                        snapshot,
-                        brief.creative_request,
-                    )
-                    changed = connection.execute(
-                        """UPDATE batch_items SET run_id=?,generation_status='queued',
-                           updated_at=? WHERE id=? AND run_id IS NULL""",
-                        (run_id, now(), item["id"]),
-                    ).rowcount
-                    if changed != 1:
-                        raise RuntimeError("batch item run binding was lost")
-                    created.append(run_id)
+                    state["slots"] = int(state["slots"]) - 1
                     global_slots -= 1
-        return created
+                    made_progress = True
+                if not made_progress:
+                    break
+        return scheduled
+
+    def _schedule_one(self, connection, batch) -> str | None:
+        waiting = connection.execute(
+            """SELECT bi.id AS item_id,r.id AS run_id
+               FROM batch_items bi JOIN runs r ON r.id=bi.run_id
+               WHERE bi.batch_id=? AND bi.selected=1 AND r.status='waiting'
+               ORDER BY bi.rowid LIMIT 1""",
+            (batch["id"],),
+        ).fetchone()
+        if waiting is not None:
+            changed = connection.execute(
+                "UPDATE runs SET status='queued' WHERE id=? AND status='waiting'",
+                (waiting["run_id"],),
+            ).rowcount
+            if changed != 1:
+                raise RuntimeError("waiting run activation was lost")
+            connection.execute(
+                """UPDATE batch_items SET generation_status='queued',updated_at=?
+                   WHERE id=?""",
+                (now(), waiting["item_id"]),
+            )
+            return str(waiting["run_id"])
+
+        item = connection.execute(
+            """SELECT bi.id,bi.product_id,bi.normalized_json
+               FROM batch_items bi
+               JOIN products p ON p.id=bi.product_id
+               WHERE bi.batch_id=? AND bi.selected=1 AND bi.run_id IS NULL
+                 AND bi.match_status IN ('ready','matched_auto','matched_manual')
+                 AND p.analysis_status='confirmed'
+                 AND p.confirmed_at IS NOT NULL
+                 AND p.archived_at IS NULL
+                 AND (
+                     p.sku_normalized IS NOT NULL
+                     OR (
+                         ?='product_selection'
+                         AND bi.match_status='matched_manual'
+                     )
+                 )
+                 AND EXISTS(
+                     SELECT 1 FROM product_images pi
+                     WHERE pi.product_id=p.id
+                 )
+               ORDER BY bi.rowid LIMIT 1""",
+            (batch["id"], batch["import_type"]),
+        ).fetchone()
+        if item is None:
+            return None
+        product_id = str(item["product_id"])
+        brief = NormalizedBrief.model_validate_json(str(item["normalized_json"]))
+        snapshot = self.products.snapshot_in_transaction(connection, product_id)
+        run_id = self.runs.create_in_transaction(
+            connection,
+            product_id,
+            snapshot,
+            brief.creative_request,
+        )
+        changed = connection.execute(
+            """UPDATE batch_items SET run_id=?,generation_status='queued',
+               updated_at=? WHERE id=? AND run_id IS NULL""",
+            (run_id, now(), item["id"]),
+        ).rowcount
+        if changed != 1:
+            raise RuntimeError("batch item run binding was lost")
+        return run_id
 
     def reconcile(self) -> int:
         mapped_status = {
+            "waiting": "queued",
             "queued": "queued",
             "running": "running",
             "completed": "completed",

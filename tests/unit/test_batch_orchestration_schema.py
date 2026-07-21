@@ -71,9 +71,10 @@ def test_migrate_adds_unique_quick_start_key_to_existing_batches(tmp_path: Path)
 
     with database.connect() as connection:
         legacy = connection.execute(
-            "SELECT quick_start_key,quick_request_sha256 FROM batches WHERE id='legacy'"
+            """SELECT quick_start_key,quick_request_sha256,last_scheduled_at
+               FROM batches WHERE id='legacy'"""
         ).fetchone()
-    assert tuple(legacy) == (None, None)
+    assert tuple(legacy) == (None, None, None)
     with database.transaction() as connection:
         connection.execute(
             """INSERT INTO batches(

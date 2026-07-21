@@ -640,6 +640,8 @@ class RunRepository:
         product_id: str,
         snapshot: dict[str, object],
         creative_request: str,
+        *,
+        initial_status: str = "queued",
     ) -> str:
         run_id = str(uuid.uuid4())
         connection.execute(
@@ -651,7 +653,7 @@ class RunRepository:
                 product_id,
                 json.dumps(snapshot, ensure_ascii=False),
                 creative_request.strip(),
-                "queued",
+                initial_status,
                 STAGES[0],
                 now(),
             ),
