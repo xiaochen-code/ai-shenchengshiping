@@ -592,6 +592,15 @@ def resume_batch(request: Request, batch_id: str) -> RedirectResponse:
     return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
 
 
+@router.post("/batches/{batch_id}/resume-after-failures")
+def resume_batch_after_failures(request: Request, batch_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.batch_scheduler.resume_after_failures(batch_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
+
+
 @router.post("/batch-items/{item_id}/retry")
 def retry_batch_item(request: Request, item_id: str) -> RedirectResponse:
     services: Services = request.app.state.services

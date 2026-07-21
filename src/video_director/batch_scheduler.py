@@ -153,7 +153,8 @@ class BatchScheduler:
         updated = 0
         with self.db.transaction() as connection:
             rows = connection.execute(
-                """SELECT bi.id,r.status,r.error_code,r.error_message
+                """SELECT bi.id,bi.batch_id,bi.terminal_counted_at,
+                   r.status,r.current_stage,r.error_code,r.error_message
                    FROM batch_items bi JOIN runs r ON r.id=bi.run_id"""
             ).fetchall()
             for row in rows:
@@ -177,6 +178,54 @@ class BatchScheduler:
                         row["error_message"],
                     ),
                 ).rowcount
+                if generation_status not in {
+                    "completed", "failed", "submission_unknown"
+                } or row["terminal_counted_at"] is not None:
+                    continue
+                timestamp = now()
+                counted = connection.execute(
+                    """UPDATE batch_items SET terminal_counted_at=?
+                       WHERE id=? AND terminal_counted_at IS NULL""",
+                    (timestamp, row["id"]),
+                ).rowcount
+                if counted != 1:
+                    continue
+                if generation_status == "completed":
+                    connection.execute(
+                        """UPDATE batches SET consecutive_failure_count=0,
+                           updated_at=? WHERE id=?""",
+                        (timestamp, row["batch_id"]),
+                    )
+                    continue
+                connection.execute(
+                    """UPDATE batches SET
+                       consecutive_failure_count=consecutive_failure_count+1,
+                       updated_at=? WHERE id=?""",
+                    (timestamp, row["batch_id"]),
+                )
+                batch = connection.execute(
+                    """SELECT consecutive_failure_count,status FROM batches
+                       WHERE id=?""",
+                    (row["batch_id"],),
+                ).fetchone()
+                if (
+                    batch is not None
+                    and int(batch["consecutive_failure_count"]) >= 3
+                    and batch["status"] == "running"
+                ):
+                    reason = (
+                        "连续失败 3 条，已自动暂停；最近失败阶段："
+                        f"{row['current_stage'] or '未知阶段'}"
+                    )
+                    connection.execute(
+                        """UPDATE batches SET status='paused',paused_at=?,
+                           auto_paused_at=?,auto_pause_reason=?,updated_at=?
+                           WHERE id=? AND status='running'""",
+                        (
+                            timestamp, timestamp, reason, timestamp,
+                            row["batch_id"],
+                        ),
+                    )
             active_batches = connection.execute(
                 "SELECT id FROM batches WHERE status IN ('running','paused')"
             ).fetchall()
@@ -217,6 +266,25 @@ class BatchScheduler:
 
     def resume(self, batch_id: str) -> int:
         self.batches.set_batch_state(batch_id, "running")
+        return len(self.tick())
+
+    def resume_after_failures(self, batch_id: str) -> int:
+        with self.db.transaction() as connection:
+            batch = connection.execute(
+                """SELECT status,auto_paused_at FROM batches WHERE id=?""",
+                (batch_id,),
+            ).fetchone()
+            if batch is None:
+                raise ValueError("batch not found")
+            if batch["status"] != "paused" or batch["auto_paused_at"] is None:
+                raise ValueError("批次不是连续失败自动暂停状态")
+            timestamp = now()
+            connection.execute(
+                """UPDATE batches SET status='running',paused_at=NULL,
+                   consecutive_failure_count=0,auto_paused_at=NULL,
+                   auto_pause_reason=NULL,updated_at=? WHERE id=?""",
+                (timestamp, batch_id),
+            )
         return len(self.tick())
 
     def retry_failed_item(self, item_id: str) -> None:

@@ -318,6 +318,60 @@ def test_scheduler_activates_waiting_runs_within_global_and_batch_limits(
     assert statuses.count("waiting") == 3 - expected_active
 
 
+def test_three_consecutive_failures_auto_pause_without_double_count(local_system) -> None:
+    batch_id, run_ids = prepare_waiting_quick_batch(local_system, 5, 1)
+    services = local_system.services
+
+    for expected, run_id in enumerate(run_ids[:3], 1):
+        with services.db.transaction() as connection:
+            connection.execute(
+                """UPDATE runs SET status='failed',current_stage='generate_board',
+                   error_code='provider_error',error_message='画板生成失败' WHERE id=?""",
+                (run_id,),
+            )
+        services.batch_scheduler.reconcile()
+        services.batch_scheduler.reconcile()
+        assert services.batches.get(batch_id)["consecutive_failure_count"] == expected
+
+    batch = services.batches.get(batch_id)
+    assert batch["status"] == "paused"
+    assert batch["auto_paused_at"]
+    assert "连续失败 3 条" in str(batch["auto_pause_reason"])
+    assert services.batch_scheduler.tick() == []
+
+
+def test_success_resets_consecutive_failure_count(local_system) -> None:
+    batch_id, run_ids = prepare_waiting_quick_batch(local_system, 3, 1)
+    services = local_system.services
+    with services.db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='failed' WHERE id=?", (run_ids[0],))
+    services.batch_scheduler.reconcile()
+    assert services.batches.get(batch_id)["consecutive_failure_count"] == 1
+
+    with services.db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='completed' WHERE id=?", (run_ids[1],))
+    services.batch_scheduler.reconcile()
+    assert services.batches.get(batch_id)["consecutive_failure_count"] == 0
+
+
+def test_continue_after_circuit_resets_and_schedules_waiting_run(local_system) -> None:
+    batch_id, run_ids = prepare_waiting_quick_batch(local_system, 4, 1)
+    services = local_system.services
+    with services.db.transaction() as connection:
+        for run_id in run_ids[:3]:
+            connection.execute("UPDATE runs SET status='failed' WHERE id=?", (run_id,))
+    services.batch_scheduler.reconcile()
+
+    scheduled = services.batch_scheduler.resume_after_failures(batch_id)
+
+    batch = services.batches.get(batch_id)
+    assert scheduled == 1
+    assert batch["status"] == "running"
+    assert batch["consecutive_failure_count"] == 0
+    assert batch["auto_paused_at"] is None
+    assert services.runs.get(run_ids[3])["status"] == "queued"
+
+
 def test_paused_quick_batch_activates_only_after_resume(local_system) -> None:
     batch_id, run_ids = prepare_waiting_quick_batch(local_system, 3, 2)
     services = local_system.services
