@@ -650,6 +650,35 @@ def update_product_dimensions(
     return RedirectResponse(f"/products?workspace=1#product-{product_id}", status_code=303)
 
 
+@router.post("/products/{product_id}/images/replace")
+async def replace_product_images(
+    request: Request,
+    product_id: str,
+    images: Annotated[list[UploadFile], File()] = [],
+) -> RedirectResponse:
+    if not images:
+        raise HTTPException(422, "至少上传一张产品图片")
+    services: Services = request.app.state.services
+    prepared = []
+    try:
+        for upload in images:
+            payload = await upload.read()
+            mime, width, height, suffix = decode_image(
+                payload, services.settings.catalog_image_max_bytes
+            )
+            relative = Path("products") / product_id / f"{uuid4()}{suffix}"
+            stored = services.store.atomic_write(relative, payload)
+            prepared.append((relative, mime, width, height, stored))
+        obsolete = services.products.replace_images(product_id, prepared)
+    except ValueError as error:
+        for relative, *_ in prepared:
+            services.store.resolve(relative).unlink(missing_ok=True)
+        raise HTTPException(422, str(error)) from error
+    for relative in obsolete:
+        services.store.resolve(relative).unlink(missing_ok=True)
+    return RedirectResponse(f"/products?workspace=1#product-{product_id}", status_code=303)
+
+
 @router.post("/products/{product_id}/analyze")
 def analyze_product(request: Request, product_id: str) -> RedirectResponse:
     services: Services = request.app.state.services

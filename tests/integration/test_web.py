@@ -165,6 +165,23 @@ def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:
     assert "请先填写产品长、宽、高和单位" in response.text
 
 
+def test_replace_images_replaces_whole_set_and_resets_analysis(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Cup", [png(), png()])
+    replacement = png()
+
+    response = client.post(
+        f"/products/{product_id}/images/replace",
+        files=[("images", ("replacement.png", replacement, "image/png"))],
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert len(app_services.products.image_paths(product_id)) == 1
+    assert app_services.products.image_paths(product_id)[0].read_bytes() == replacement
+    assert app_services.products.get(product_id)["analysis_status"] == "draft"
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"

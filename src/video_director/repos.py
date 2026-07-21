@@ -356,6 +356,35 @@ class ProductRepository:
             )
         return image_id
 
+    def replace_images(
+        self,
+        product_id: str,
+        images: list[tuple[Path, str, int, int, StoredFile]],
+    ) -> list[Path]:
+        if not images:
+            raise ValueError("至少上传一张产品图片")
+        with self.db.transaction() as connection:
+            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
+                raise ValueError("product not found")
+            old_rows = connection.execute(
+                "SELECT relative_path FROM product_images WHERE product_id=?", (product_id,)
+            ).fetchall()
+            connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+            for order, (relative, mime, width, height, stored) in enumerate(images):
+                connection.execute(
+                    """INSERT INTO product_images(id,product_id,relative_path,sort_order,
+                       mime_type,width,height,size_bytes,sha256,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (str(uuid.uuid4()), product_id, str(relative), order, mime, width, height,
+                     stored.size_bytes, stored.sha256, now()),
+                )
+            connection.execute(
+                """UPDATE products SET analysis_json=NULL,analysis_status='draft',
+                   confirmed_at=NULL,index_status='pending',updated_at=? WHERE id=?""",
+                (now(), product_id),
+            )
+        return [Path(str(row["relative_path"])) for row in old_rows]
+
     def list_all(self) -> list[dict[str, object]]:
         with self.db.connect() as connection:
             rows = connection.execute(
