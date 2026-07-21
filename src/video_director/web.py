@@ -371,12 +371,36 @@ async def quick_batch_start(request: Request) -> Response:
         product_id: str(form.get(f"creative_request__{product_id}", ""))
         for product_id in unique_ids
     }
+    global_character_prompt = str(form.get("global_character_prompt", ""))
+    character_overrides = {
+        product_id: str(form.get(f"character_prompt__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    global_fixed_scene_prompt = str(form.get("global_fixed_scene_prompt", ""))
+    scene_overrides = {
+        product_id: str(form.get(f"fixed_scene_prompt__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    default_variant_value = str(form.get("default_variant_count", "1"))
     budget_value = str(form.get("budget_limit", ""))
     concurrency_value = str(form.get("concurrency_limit", ""))
     start_key = str(form.get("start_key", ""))
     try:
         if not product_ids:
             raise ValueError("请至少选择一个可生成产品")
+        try:
+            default_variant_count = int(default_variant_value)
+        except ValueError as error:
+            raise ValueError("每个产品生成数量必须是整数") from error
+        variant_count_overrides: dict[str, int] = {}
+        for product_id in unique_ids:
+            value = str(form.get(f"variant_count__{product_id}", "")).strip()
+            if not value:
+                continue
+            try:
+                variant_count_overrides[product_id] = int(value)
+            except ValueError as error:
+                raise ValueError("单个产品生成数量必须是整数") from error
         try:
             budget_limit = float(budget_value)
         except ValueError as error:
@@ -391,6 +415,12 @@ async def quick_batch_start(request: Request) -> Response:
             overrides,
             budget_limit,
             concurrency_limit,
+            default_variant_count=default_variant_count,
+            per_product_variant_counts=variant_count_overrides,
+            global_character_prompt=global_character_prompt,
+            global_fixed_scene_prompt=global_fixed_scene_prompt,
+            per_product_character_prompts=character_overrides,
+            per_product_fixed_scene_prompts=scene_overrides,
             start_key=start_key,
         )
         services.batch_scheduler.tick()

@@ -80,17 +80,20 @@ def test_start_creates_bound_runs_with_resolved_preferences(local_system):
         "matched_manual",
         "matched_manual",
     ]
-    assert [
+    requests = [
         NormalizedBrief.model_validate_json(
             str(item["normalized_json"])
         ).creative_request
         for item in items
-    ] == ["第一条专属偏好", "统一偏好"]
+    ]
+    assert requests[0].startswith("第一条专属偏好\n")
+    assert requests[1].startswith("统一偏好\n")
+    assert all("变体 1/1" in request for request in requests)
     assert all(item["selected"] == 1 and item["run_id"] for item in items)
     assert [
-        local_system.services.runs.get(str(item["run_id"]))["creative_request"]
+        str(local_system.services.runs.get(str(item["run_id"]))["creative_request"])
         for item in items
-    ] == ["第一条专属偏好", "统一偏好"]
+    ] == requests
     runs = [
         local_system.services.runs.get(str(item["run_id"])) for item in items
     ]
@@ -104,6 +107,91 @@ def test_start_creates_bound_runs_with_resolved_preferences(local_system):
         len(local_system.services.runs.list_stages(str(item["run_id"]))) == 10
         for item in items
     )
+
+
+def test_start_expands_product_quantities_into_independent_runs(local_system):
+    product_id = local_system.create_confirmed_product()
+    service = quick_service(local_system)
+    estimate = local_system.services.settings.estimated_run_cost_cny
+
+    batch_id = service.start(
+        [product_id],
+        "",
+        {},
+        3 * estimate,
+        2,
+        default_variant_count=3,
+        per_product_variant_counts={},
+        global_character_prompt=" 穆斯林卡通女性 ",
+        global_fixed_scene_prompt=" 明亮客厅 ",
+        per_product_character_prompts={},
+        per_product_fixed_scene_prompts={},
+        start_key="three-variants",
+    )
+
+    batch = local_system.services.batches.get(batch_id)
+    items = local_system.services.batches.list_items(batch_id)
+    assert batch["estimated_total_cost"] == round(3 * estimate, 2)
+    assert len(items) == 3
+    briefs = [
+        NormalizedBrief.model_validate_json(str(item["normalized_json"]))
+        for item in items
+    ]
+    assert [brief.raw_fields["variant_index"] for brief in briefs] == [1, 2, 3]
+    assert all(brief.raw_fields["variant_count"] == 3 for brief in briefs)
+    assert [brief.specifications for brief in briefs] == [
+        {"variant_index": "1", "variant_count": "3"},
+        {"variant_index": "2", "variant_count": "3"},
+        {"variant_index": "3", "variant_count": "3"},
+    ]
+    assert [brief.source_locator.rsplit(" · ", 1)[1] for brief in briefs] == [
+        "变体 1/3",
+        "变体 2/3",
+        "变体 3/3",
+    ]
+    assert all("保持主要环境" in brief.creative_request for brief in briefs)
+    assert all("子区域、构图、动作和机位" in brief.creative_request for brief in briefs)
+    runs = [local_system.services.runs.get(str(item["run_id"])) for item in items]
+    assert len({str(item["run_id"]) for item in items}) == 3
+    assert [run["status"] for run in runs] == ["waiting", "waiting", "waiting"]
+    assert [run["character_prompt"] for run in runs] == ["穆斯林卡通女性"] * 3
+    assert [run["fixed_scene_prompt"] for run in runs] == ["明亮客厅"] * 3
+
+
+def test_start_uses_per_product_variant_and_prompt_overrides(local_system):
+    first = local_system.create_confirmed_product()
+    second = create_confirmed_product(local_system, sku="SECOND", name="Second")
+    service = quick_service(local_system)
+    estimate = service.settings.estimated_run_cost_cny
+
+    batch_id = service.start(
+        [first, second],
+        "统一偏好",
+        {},
+        3 * estimate,
+        1,
+        default_variant_count=1,
+        per_product_variant_counts={second: 2},
+        global_character_prompt="统一人物",
+        global_fixed_scene_prompt="统一场景",
+        per_product_character_prompts={second: " 单品人物 "},
+        per_product_fixed_scene_prompts={second: " 单品场景 "},
+        start_key="product-overrides",
+    )
+
+    items = local_system.services.batches.list_items(batch_id)
+    runs = [local_system.services.runs.get(str(item["run_id"])) for item in items]
+    assert [item["product_id"] for item in items] == [first, second, second]
+    assert [run["character_prompt"] for run in runs] == [
+        "统一人物",
+        "单品人物",
+        "单品人物",
+    ]
+    assert [run["fixed_scene_prompt"] for run in runs] == [
+        "统一场景",
+        "单品场景",
+        "单品场景",
+    ]
 
 
 def test_start_recalculates_budget_and_checks_concurrency(local_system):
@@ -230,6 +318,84 @@ def test_start_same_key_with_changed_request_is_rejected_without_writes(
             estimate,
             1,
             start_key="reused-start-key",
+        )
+
+    with local_system.services.db.connect() as connection:
+        after = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"default_variant_count": 2},
+        {"global_character_prompt": "修改后人物"},
+        {"global_fixed_scene_prompt": "修改后场景"},
+        {"per_product_variant_count": 2},
+        {"per_product_character_prompt": "单品人物"},
+        {"per_product_fixed_scene_prompt": "单品场景"},
+    ],
+)
+def test_start_same_key_with_changed_variant_control_is_rejected_without_writes(
+    local_system, changed
+):
+    product_id = local_system.create_confirmed_product()
+    service = quick_service(local_system)
+    estimate = service.settings.estimated_run_cost_cny
+    common = {
+        "default_variant_count": 1,
+        "per_product_variant_counts": {},
+        "global_character_prompt": "原始人物",
+        "global_fixed_scene_prompt": "原始场景",
+        "per_product_character_prompts": {},
+        "per_product_fixed_scene_prompts": {},
+    }
+    budget = (
+        2 * estimate if changed == {"default_variant_count": 2} else estimate
+    )
+    service.start(
+        [product_id],
+        "",
+        {},
+        budget,
+        1,
+        **common,
+        start_key="variant-controls-key",
+    )
+    with local_system.services.db.connect() as connection:
+        before = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+
+    retried = dict(common)
+    if "per_product_variant_count" in changed:
+        retried["per_product_variant_counts"] = {
+            product_id: changed["per_product_variant_count"]
+        }
+    elif "per_product_character_prompt" in changed:
+        retried["per_product_character_prompts"] = {
+            product_id: changed["per_product_character_prompt"]
+        }
+    elif "per_product_fixed_scene_prompt" in changed:
+        retried["per_product_fixed_scene_prompts"] = {
+            product_id: changed["per_product_fixed_scene_prompt"]
+        }
+    else:
+        retried.update(changed)
+
+    with pytest.raises(ValueError, match="已用于不同请求"):
+        service.start(
+            [product_id],
+            "",
+            {},
+            budget,
+            1,
+            **retried,
+            start_key="variant-controls-key",
         )
 
     with local_system.services.db.connect() as connection:

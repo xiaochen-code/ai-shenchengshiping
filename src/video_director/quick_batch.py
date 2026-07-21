@@ -25,9 +25,16 @@ class QuickBatchProduct:
 class QuickBatchPreview:
     products: tuple[QuickBatchProduct, ...]
     selected_count: int
+    product_count: int
+    video_count: int
+    variant_counts: dict[str, int]
     estimated_cost_per_item: float
     estimated_total_cost: float
     concurrency_limit: int
+
+    @property
+    def resolved_variant_counts(self) -> dict[str, int]:
+        return self.variant_counts
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +72,13 @@ class QuickBatchService:
         self.runs = runs or RunRepository(db)
         self.batches = BatchRepository(db)
 
-    def preview(self, product_ids: list[str]) -> QuickBatchPreview:
+    def preview(
+        self,
+        product_ids: list[str],
+        *,
+        default_variant_count: int = 1,
+        per_product_variant_counts: dict[str, int] | None = None,
+    ) -> QuickBatchPreview:
         self.settings.assert_budget_profile()
         unique_ids = list(dict.fromkeys(product_ids))
         if not unique_ids:
@@ -74,14 +87,24 @@ class QuickBatchService:
             raise ValueError(f"一次最多选择 {self.settings.batch_max_items} 个产品，不能超过 {self.settings.batch_max_items}")
         if self.settings.default_batch_concurrency > self.settings.global_batch_concurrency:
             raise ValueError("默认并发不能超过全局并发")
+        resolved_counts = self._resolve_variant_counts(
+            unique_ids,
+            default_variant_count,
+            per_product_variant_counts or {},
+        )
+        video_count = sum(resolved_counts.values())
+        self._assert_video_limit(video_count)
         with self.db.connect() as connection:
             products = self._validated_products(connection, unique_ids)
         per_item = self.settings.estimated_run_cost_cny
         return QuickBatchPreview(
             products=tuple(products),
             selected_count=len(products),
+            product_count=len(products),
+            video_count=video_count,
+            variant_counts=resolved_counts,
             estimated_cost_per_item=per_item,
-            estimated_total_cost=round(len(products) * per_item, 2),
+            estimated_total_cost=round(video_count * per_item, 2),
             concurrency_limit=self.settings.default_batch_concurrency,
         )
 
@@ -93,6 +116,12 @@ class QuickBatchService:
         budget_limit: float,
         concurrency_limit: int,
         *,
+        default_variant_count: int = 1,
+        per_product_variant_counts: dict[str, int] | None = None,
+        global_character_prompt: str = "",
+        global_fixed_scene_prompt: str = "",
+        per_product_character_prompts: dict[str, str] | None = None,
+        per_product_fixed_scene_prompts: dict[str, str] | None = None,
         start_key: str,
     ) -> str:
         unique_ids = list(dict.fromkeys(product_ids))
@@ -105,12 +134,26 @@ class QuickBatchService:
             raise ValueError("预算上限低于当前预估")
         if type(concurrency_limit) is not int:
             raise ValueError("并发必须是整数")
+        variant_count_overrides = per_product_variant_counts or {}
+        character_overrides = per_product_character_prompts or {}
+        scene_overrides = per_product_fixed_scene_prompts or {}
+        resolved_counts = self._resolve_variant_counts(
+            unique_ids,
+            default_variant_count,
+            variant_count_overrides,
+        )
         request_sha256 = self._request_sha256(
             unique_ids,
             global_creative_request,
             per_product_creative_requests,
             budget_limit,
             concurrency_limit,
+            default_variant_count,
+            variant_count_overrides,
+            global_character_prompt,
+            global_fixed_scene_prompt,
+            character_overrides,
+            scene_overrides,
         )
         with self.db.transaction() as connection:
             existing = connection.execute(
@@ -134,10 +177,12 @@ class QuickBatchService:
                     f"并发必须为 1 到 {self.settings.global_batch_concurrency} 之间的整数"
                 )
             self.settings.assert_budget_profile()
+            video_count = sum(resolved_counts.values())
+            self._assert_video_limit(video_count)
             products = self._validated_products(connection, unique_ids)
             estimated_cost_per_item = self.settings.estimated_run_cost_cny
             estimated_total_cost = round(
-                len(products) * estimated_cost_per_item,
+                video_count * estimated_cost_per_item,
                 2,
             )
             if budget_limit < estimated_total_cost:
@@ -156,40 +201,70 @@ class QuickBatchService:
                 request_sha256,
             )
             global_request = global_creative_request.strip()
+            global_character = global_character_prompt.strip()
+            global_scene = global_fixed_scene_prompt.strip()
             for product in products:
-                request = (
+                base_request = (
                     per_product_creative_requests.get(product.id, "").strip()
                     or global_request
                 )
-                item_id = self.batches.add_quick_item_in_transaction(
-                    connection,
-                    batch_id,
-                    product.id,
-                    NormalizedBrief(
-                        source_locator=product.sku or product.name,
-                        source_excerpt=product.name,
-                        raw_fields={"product_id": product.id},
-                        sku=product.sku,
-                        product_name=product.name,
-                        creative_request=request,
-                    ),
+                character = (
+                    character_overrides.get(product.id, "").strip()
+                    or global_character
                 )
-                snapshot = self.products.snapshot_in_transaction(
-                    connection,
-                    product.id,
-                )
-                run_id = self.runs.create_in_transaction(
-                    connection,
-                    product.id,
-                    snapshot,
-                    request,
-                    initial_status="waiting",
-                )
-                self.batches.bind_quick_run_in_transaction(
-                    connection,
-                    item_id,
-                    run_id,
-                )
+                scene = scene_overrides.get(product.id, "").strip() or global_scene
+                count = resolved_counts[product.id]
+                for variant_index in range(1, count + 1):
+                    request = self._variant_creative_request(
+                        base_request,
+                        variant_index,
+                        count,
+                        fixed_scene=bool(scene),
+                    )
+                    item_id = self.batches.add_quick_item_in_transaction(
+                        connection,
+                        batch_id,
+                        product.id,
+                        NormalizedBrief(
+                            source_locator=(
+                                f"{product.sku or product.name} · "
+                                f"变体 {variant_index}/{count}"
+                            ),
+                            source_excerpt=product.name,
+                            raw_fields={
+                                "product_id": product.id,
+                                "variant_index": variant_index,
+                                "variant_count": count,
+                            },
+                            sku=product.sku,
+                            product_name=product.name,
+                            specifications={
+                                "variant_index": str(variant_index),
+                                "variant_count": str(count),
+                            },
+                            creative_request=request,
+                            character_prompt=character,
+                            fixed_scene_prompt=scene,
+                        ),
+                    )
+                    snapshot = self.products.snapshot_in_transaction(
+                        connection,
+                        product.id,
+                    )
+                    run_id = self.runs.create_in_transaction(
+                        connection,
+                        product.id,
+                        snapshot,
+                        request,
+                        character_prompt=character,
+                        fixed_scene_prompt=scene,
+                        initial_status="waiting",
+                    )
+                    self.batches.bind_quick_run_in_transaction(
+                        connection,
+                        item_id,
+                        run_id,
+                    )
         return batch_id
 
     @staticmethod
@@ -199,11 +274,21 @@ class QuickBatchService:
         per_product_creative_requests: dict[str, str],
         budget_limit: float,
         concurrency_limit: int,
+        default_variant_count: int,
+        per_product_variant_counts: dict[str, int],
+        global_character_prompt: str,
+        global_fixed_scene_prompt: str,
+        per_product_character_prompts: dict[str, str],
+        per_product_fixed_scene_prompts: dict[str, str],
     ) -> str:
+        selected_ids = set(product_ids)
         canonical = {
             "budget_limit": budget_limit,
             "concurrency_limit": concurrency_limit,
+            "default_variant_count": default_variant_count,
             "global_creative_request": global_creative_request.strip(),
+            "global_character_prompt": global_character_prompt.strip(),
+            "global_fixed_scene_prompt": global_fixed_scene_prompt.strip(),
             "per_product_creative_requests": [
                 {
                     "creative_request": per_product_creative_requests.get(
@@ -212,6 +297,32 @@ class QuickBatchService:
                     "product_id": product_id,
                 }
                 for product_id in product_ids
+            ],
+            "per_product_variant_counts": [
+                {
+                    "product_id": product_id,
+                    "variant_count": per_product_variant_counts[product_id],
+                }
+                for product_id in sorted(per_product_variant_counts)
+                if product_id in selected_ids
+            ],
+            "per_product_character_prompts": [
+                {
+                    "character_prompt": per_product_character_prompts.get(
+                        product_id, ""
+                    ).strip(),
+                    "product_id": product_id,
+                }
+                for product_id in sorted(product_ids)
+            ],
+            "per_product_fixed_scene_prompts": [
+                {
+                    "fixed_scene_prompt": per_product_fixed_scene_prompts.get(
+                        product_id, ""
+                    ).strip(),
+                    "product_id": product_id,
+                }
+                for product_id in sorted(product_ids)
             ],
             "product_ids": product_ids,
         }
@@ -222,6 +333,64 @@ class QuickBatchService:
             sort_keys=True,
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _resolve_variant_counts(
+        product_ids: list[str],
+        default_variant_count: int,
+        per_product_variant_counts: dict[str, int],
+    ) -> dict[str, int]:
+        QuickBatchService._assert_variant_count(
+            default_variant_count,
+            label="每个产品生成数量",
+        )
+        resolved: dict[str, int] = {}
+        for product_id in product_ids:
+            if product_id in per_product_variant_counts:
+                count = per_product_variant_counts[product_id]
+                QuickBatchService._assert_variant_count(
+                    count,
+                    label="单个产品生成数量",
+                )
+            else:
+                count = default_variant_count
+            resolved[product_id] = count
+        return resolved
+
+    @staticmethod
+    def _assert_variant_count(count: int, *, label: str) -> None:
+        if type(count) is not int:
+            raise ValueError(f"{label}必须是整数")
+        if not 1 <= count <= 10:
+            raise ValueError(f"{label}必须为 1 到 10 之间的整数")
+
+    def _assert_video_limit(self, video_count: int) -> None:
+        if video_count > self.settings.batch_max_items:
+            raise ValueError(
+                f"视频任务总数一次不能超过 {self.settings.batch_max_items} 条"
+            )
+
+    @staticmethod
+    def _variant_creative_request(
+        base_request: str,
+        variant_index: int,
+        variant_count: int,
+        *,
+        fixed_scene: bool,
+    ) -> str:
+        directive = (
+            f"系统变体要求：当前为同产品变体 {variant_index}/{variant_count}；"
+            "与其他变体使用不同的前三秒钩子、动作、机位和镜头组织。"
+        )
+        if fixed_scene:
+            directive += (
+                "固定场景时保持主要环境不变，"
+                "仅变化场景内子区域、构图、动作和机位。"
+            )
+        else:
+            directive += "未固定场景，可变化使用场景。"
+        normalized_base = base_request.strip()
+        return f"{normalized_base}\n{directive}" if normalized_base else directive
 
     def _validated_products(
         self, connection: sqlite3.Connection, product_ids: list[str]

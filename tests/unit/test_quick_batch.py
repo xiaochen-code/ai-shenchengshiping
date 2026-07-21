@@ -140,6 +140,66 @@ def test_preview_deduplicates_in_first_seen_order(quick_service, confirmed_produ
     assert preview.concurrency_limit == quick_service.settings.default_batch_concurrency
 
 
+def test_preview_resolves_variant_counts_and_cost_from_video_total(
+    quick_service, confirmed_products
+):
+    first, second = confirmed_products
+
+    preview = quick_service.preview(
+        [second, first],
+        default_variant_count=2,
+        per_product_variant_counts={first: 3},
+    )
+
+    assert preview.product_count == 2
+    assert preview.video_count == 5
+    assert preview.selected_count == 2
+    assert preview.variant_counts == {second: 2, first: 3}
+    assert preview.resolved_variant_counts == {second: 2, first: 3}
+    assert preview.estimated_total_cost == round(
+        5 * quick_service.settings.estimated_run_cost_cny, 2
+    )
+
+
+@pytest.mark.parametrize("count", [0, 11, 1.5, True])
+def test_preview_rejects_invalid_default_variant_count(
+    quick_service, confirmed_products, count
+):
+    with pytest.raises(ValueError, match="每个产品生成数量"):
+        quick_service.preview(  # type: ignore[arg-type]
+            [confirmed_products[0]],
+            default_variant_count=count,
+            per_product_variant_counts={},
+        )
+
+
+@pytest.mark.parametrize("count", [0, 11, 1.5, True])
+def test_preview_rejects_invalid_product_variant_count(
+    quick_service, confirmed_products, count
+):
+    product_id = confirmed_products[0]
+
+    with pytest.raises(ValueError, match="单个产品生成数量"):
+        quick_service.preview(  # type: ignore[arg-type]
+            [product_id],
+            default_variant_count=1,
+            per_product_variant_counts={product_id: count},
+        )
+
+
+def test_preview_rejects_expanded_video_total_above_batch_limit(
+    quick_service, product_factory
+):
+    product_ids = [product_factory() for _ in range(21)]
+
+    with pytest.raises(ValueError, match="视频任务.*不能超过 200"):
+        quick_service.preview(
+            product_ids,
+            default_variant_count=10,
+            per_product_variant_counts={},
+        )
+
+
 @pytest.mark.parametrize(
     ("mutation", "message"),
     [

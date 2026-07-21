@@ -118,8 +118,96 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
     assert response.headers["location"].endswith("/results")
     assert captured_overrides == {product_id: "专属偏好"}
     run = services.runs.list_recent()[0]
-    assert run["creative_request"] == "专属偏好"
+    assert str(run["creative_request"]).startswith("专属偏好\n")
+    assert "变体 1/1" in str(run["creative_request"])
     assert run["status"] == "queued"
+
+
+def test_quick_start_parses_variant_character_and_scene_controls(
+    local_system, monkeypatch
+):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    client = TestClient(create_app(services))
+    estimate = services.settings.estimated_run_cost_cny
+    original_start = services.quick_batch.start
+    captured_kwargs = None
+
+    def capture_start(*args, **kwargs):
+        nonlocal captured_kwargs
+        captured_kwargs = kwargs
+        return original_start(*args, **kwargs)
+
+    monkeypatch.setattr(services.quick_batch, "start", capture_start)
+
+    response = client.post(
+        "/batches/quick/start",
+        data={
+            "product_ids": product_id,
+            "start_key": "new-controls",
+            "global_creative_request": "统一偏好",
+            "default_variant_count": "2",
+            f"variant_count__{product_id}": "3",
+            f"variant_count__{product_id}__shadow": "9",
+            "variant_count__not-selected": "8",
+            "global_character_prompt": "统一人物",
+            f"character_prompt__{product_id}": "单品人物",
+            f"character_prompt__{product_id}__shadow": "错误人物",
+            "character_prompt__not-selected": "未选人物",
+            "global_fixed_scene_prompt": "统一场景",
+            f"fixed_scene_prompt__{product_id}": "单品场景",
+            f"fixed_scene_prompt__{product_id}__shadow": "错误场景",
+            "fixed_scene_prompt__not-selected": "未选场景",
+            "budget_limit": str(3 * estimate),
+            "concurrency_limit": "1",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert captured_kwargs == {
+        "default_variant_count": 2,
+        "per_product_variant_counts": {product_id: 3},
+        "global_character_prompt": "统一人物",
+        "global_fixed_scene_prompt": "统一场景",
+        "per_product_character_prompts": {product_id: "单品人物"},
+        "per_product_fixed_scene_prompts": {product_id: "单品场景"},
+        "start_key": "new-controls",
+    }
+    assert len(services.batches.list_items(response.headers["location"].split("/")[-2])) == 3
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("default_variant_count", "0", "每个产品生成数量"),
+        ("default_variant_count", "abc", "每个产品生成数量必须是整数"),
+        ("override", "11", "单个产品生成数量"),
+        ("override", "1.5", "单个产品生成数量必须是整数"),
+    ],
+)
+def test_quick_start_rejects_invalid_variant_controls_without_writes(
+    local_system, field, value, message
+):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    client = TestClient(create_app(services))
+    form = {
+        "product_ids": product_id,
+        "start_key": "invalid-variant-controls",
+        "default_variant_count": "1",
+        "budget_limit": str(services.settings.estimated_run_cost_cny),
+        "concurrency_limit": "1",
+    }
+    form[
+        f"variant_count__{product_id}" if field == "override" else field
+    ] = value
+
+    response = client.post("/batches/quick/start", data=form)
+
+    assert response.status_code == 422
+    assert message in response.text
+    assert quick_batch_counts(services) == (0, 0)
 
 
 def test_quick_start_duplicate_submit_redirects_to_original_batch(local_system):
