@@ -118,8 +118,7 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
     assert response.headers["location"].endswith("/results")
     assert captured_overrides == {product_id: "专属偏好"}
     run = services.runs.list_recent()[0]
-    assert str(run["creative_request"]).startswith("专属偏好\n")
-    assert "变体 1/1" in str(run["creative_request"])
+    assert str(run["creative_request"]) == "专属偏好"
     assert run["status"] == "queued"
 
 

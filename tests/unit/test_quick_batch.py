@@ -161,6 +161,21 @@ def test_preview_resolves_variant_counts_and_cost_from_video_total(
     )
 
 
+def test_preview_variant_counts_cannot_be_mutated(
+    quick_service, confirmed_products
+):
+    first, second = confirmed_products
+    preview = quick_service.preview(
+        [first, second],
+        default_variant_count=2,
+        per_product_variant_counts={first: 3},
+    )
+
+    with pytest.raises(TypeError):
+        preview.variant_counts[first] = 9  # type: ignore[index]
+    assert preview.resolved_variant_counts == {first: 3, second: 2}
+
+
 @pytest.mark.parametrize("count", [0, 11, 1.5, True])
 def test_preview_rejects_invalid_default_variant_count(
     quick_service, confirmed_products, count

@@ -86,9 +86,7 @@ def test_start_creates_bound_runs_with_resolved_preferences(local_system):
         ).creative_request
         for item in items
     ]
-    assert requests[0].startswith("第一条专属偏好\n")
-    assert requests[1].startswith("统一偏好\n")
-    assert all("变体 1/1" in request for request in requests)
+    assert requests == ["第一条专属偏好", "统一偏好"]
     assert all(item["selected"] == 1 and item["run_id"] for item in items)
     assert [
         str(local_system.services.runs.get(str(item["run_id"]))["creative_request"])

@@ -4,6 +4,8 @@ import hashlib
 import json
 from math import isfinite
 import sqlite3
+from types import MappingProxyType
+from typing import Mapping
 
 from video_director.batch_repos import BatchRepository
 from video_director.batches import NormalizedBrief
@@ -27,13 +29,13 @@ class QuickBatchPreview:
     selected_count: int
     product_count: int
     video_count: int
-    variant_counts: dict[str, int]
+    variant_counts: Mapping[str, int]
     estimated_cost_per_item: float
     estimated_total_cost: float
     concurrency_limit: int
 
     @property
-    def resolved_variant_counts(self) -> dict[str, int]:
+    def resolved_variant_counts(self) -> Mapping[str, int]:
         return self.variant_counts
 
 
@@ -102,7 +104,7 @@ class QuickBatchService:
             selected_count=len(products),
             product_count=len(products),
             video_count=video_count,
-            variant_counts=resolved_counts,
+            variant_counts=MappingProxyType(dict(resolved_counts)),
             estimated_cost_per_item=per_item,
             estimated_total_cost=round(video_count * per_item, 2),
             concurrency_limit=self.settings.default_batch_concurrency,
@@ -215,11 +217,15 @@ class QuickBatchService:
                 scene = scene_overrides.get(product.id, "").strip() or global_scene
                 count = resolved_counts[product.id]
                 for variant_index in range(1, count + 1):
-                    request = self._variant_creative_request(
-                        base_request,
-                        variant_index,
-                        count,
-                        fixed_scene=bool(scene),
+                    request = (
+                        base_request
+                        if count == 1
+                        else self._variant_creative_request(
+                            base_request,
+                            variant_index,
+                            count,
+                            fixed_scene=bool(scene),
+                        )
                     )
                     item_id = self.batches.add_quick_item_in_transaction(
                         connection,
