@@ -385,6 +385,21 @@ def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> 
     assert run["fixed_scene_prompt"] == "明亮客厅"
 
 
+def test_prompt_preset_can_be_soft_deleted_from_single_run_page(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    preset_id = app_services.prompt_presets.remember("scene", "客厅", "明亮客厅")
+
+    response = client.post(
+        f"/prompt-presets/{preset_id}/delete",
+        data={"return_to": "/runs/new"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/runs/new"
+    assert app_services.prompt_presets.list_active("scene") == []
+
+
 def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png()])

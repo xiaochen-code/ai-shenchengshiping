@@ -957,6 +957,19 @@ def create_run(
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+@router.post("/prompt-presets/{preset_id}/delete")
+def delete_prompt_preset(
+    request: Request,
+    preset_id: str,
+    return_to: Annotated[str, Form()] = "/runs/new",
+) -> RedirectResponse:
+    if return_to not in {"/runs/new", "/batches/quick/confirm"}:
+        raise HTTPException(422, "返回地址无效")
+    services: Services = request.app.state.services
+    services.prompt_presets.delete(preset_id)
+    return RedirectResponse(return_to, status_code=303)
+
+
 @router.get("/runs", response_class=HTMLResponse)
 def runs_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services

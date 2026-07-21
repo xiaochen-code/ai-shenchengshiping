@@ -1,4 +1,5 @@
 import json
+import hashlib
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -894,10 +895,54 @@ class RunRepository:
     def set_terminal(self, run_id: str, warnings: list[str]) -> None:
         status = "completed_with_warnings" if warnings else "completed"
         with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status,character_prompt,fixed_scene_prompt FROM runs WHERE id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] in {"completed", "completed_with_warnings"}:
+                return
             connection.execute(
                 "UPDATE runs SET status=?,completed_at=? WHERE id=?",
                 (status, now(), run_id),
             )
+            self._remember_prompt_in_transaction(
+                connection, "character", str(run["character_prompt"] or "")
+            )
+            self._remember_prompt_in_transaction(
+                connection, "scene", str(run["fixed_scene_prompt"] or "")
+            )
+
+    @staticmethod
+    def _remember_prompt_in_transaction(
+        connection: sqlite3.Connection, kind: str, value: str
+    ) -> None:
+        normalized = value.strip()
+        if not normalized:
+            return
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        timestamp = now()
+        existing = connection.execute(
+            """SELECT id FROM prompt_presets
+               WHERE kind=? AND value_sha256=? AND deleted_at IS NULL""",
+            (kind, digest),
+        ).fetchone()
+        if existing is not None:
+            connection.execute(
+                "UPDATE prompt_presets SET last_used_at=? WHERE id=?",
+                (timestamp, existing["id"]),
+            )
+            return
+        connection.execute(
+            """INSERT INTO prompt_presets(
+               id,kind,label,value,value_sha256,created_at,last_used_at
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                str(uuid.uuid4()), kind, normalized[:40], normalized, digest,
+                timestamp, timestamp,
+            ),
+        )
 
 
 class ArtifactRepository:
