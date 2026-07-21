@@ -194,6 +194,32 @@ def test_board_prompt_contains_required_chinese_modules() -> None:
         assert phrase in prompt
 
 
+def test_character_and_scene_snapshots_are_explicit_in_board_and_video_prompts() -> None:
+    product = ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["保持真实比例"], category="drinkware",
+        use_cases=["hydration"], shape_and_structure=["tall body"],
+        colors_and_materials=["cream"], brand_text=[], identifying_parts=["handle"],
+        allowed_selling_points=["easy to carry"], forbidden_claims=[],
+        appearance_lock="Preserve appearance.",
+    )
+    board = compile_board_prompt(
+        valid_creative_plan(), product,
+        character_prompt="穆斯林卡通女性",
+        fixed_scene_prompt="明亮客厅",
+    )
+    video = compile_seedance_prompt(
+        valid_storyboard(), product, "突出便携",
+        character_prompt="穆斯林卡通女性",
+        fixed_scene_prompt="明亮客厅",
+    )
+
+    assert "【固定人物】穆斯林卡通女性" in board
+    assert "【固定场景】明亮客厅" in board
+    assert "人物设定：穆斯林卡通女性" in video
+    assert "固定场景：明亮客厅" in video
+
+
 def test_prompt_module_contains_complete_workflow_instructions() -> None:
     assert util.find_spec("video_director.prompts") is not None
     prompts = import_module("video_director.prompts")

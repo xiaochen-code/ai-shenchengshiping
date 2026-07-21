@@ -168,6 +168,10 @@ class StageHandlers:
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
         run = self.runs.get(run_id)
+        prompt_controls = [
+            f"人物设定：{run['character_prompt']}" if run["character_prompt"] else "人物设定：系统自动设计",
+            f"固定场景：{run['fixed_scene_prompt']}" if run["fixed_scene_prompt"] else "固定场景：系统自动设计",
+        ]
         plan = self.openai.structured(
             CreativePlan,
             CREATIVE_PLAN_INSTRUCTIONS,
@@ -179,6 +183,7 @@ class StageHandlers:
                     "产品尺寸（权威事实）："
                     + json.dumps(snapshot["dimensions"], ensure_ascii=False, separators=(",", ":")),
                     f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
+                    *prompt_controls,
                 ]
             ),
             images,
@@ -201,11 +206,17 @@ class StageHandlers:
         plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
+        run = self.runs.get(run_id)
         self._write(
             run_id,
             "compile_board_prompt",
             "board-prompt.txt",
-            compile_board_prompt(plan, product).encode(),
+            compile_board_prompt(
+                plan,
+                product,
+                character_prompt=str(run["character_prompt"]),
+                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
+            ).encode(),
             "text/plain",
         )
 
@@ -230,6 +241,7 @@ class StageHandlers:
         plan = self._path(run_id, "creative-plan.json")
         if board is None or plan is None:
             raise RuntimeError("storyboard inputs missing")
+        run = self.runs.get(run_id)
         storyboard = self.openai.structured(
             Storyboard,
             STORYBOARD_INSTRUCTIONS,
@@ -243,6 +255,8 @@ class StageHandlers:
                         )["dimensions"],
                         ensure_ascii=False,
                     ),
+                    f"人物设定：{run['character_prompt'] or '系统自动设计'}",
+                    f"固定场景：{run['fixed_scene_prompt'] or '系统自动设计'}",
                 ]
             ),
             [board],
@@ -265,12 +279,19 @@ class StageHandlers:
         storyboard = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
-        request = str(self.runs.get(run_id)["creative_request"])
+        run = self.runs.get(run_id)
+        request = str(run["creative_request"])
         self._write(
             run_id,
             "compile_seedance_prompt",
             "seedance-prompt.txt",
-            compile_seedance_prompt(storyboard, product, request).encode(),
+            compile_seedance_prompt(
+                storyboard,
+                product,
+                request,
+                character_prompt=str(run["character_prompt"]),
+                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
+            ).encode(),
             "text/plain",
         )
 

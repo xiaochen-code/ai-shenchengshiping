@@ -362,6 +362,29 @@ def test_confirmed_product_can_create_fixed_15_second_run(app_services) -> None:
     assert run["current_stage"] == "prepare_input"
 
 
+def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Cup", [png()])
+
+    page = client.get(f"/runs/new?product_id={product_id}")
+    response = client.post(
+        "/runs/new",
+        data={
+            "product_id": product_id,
+            "creative_request": "突出便携",
+            "character_prompt": " 穆斯林卡通女性 ",
+            "fixed_scene_prompt": " 明亮客厅 ",
+        },
+        follow_redirects=False,
+    )
+
+    assert 'name="character_prompt"' in page.text
+    assert 'name="fixed_scene_prompt"' in page.text
+    run = app_services.runs.get(response.headers["location"].rsplit("/", 1)[-1])
+    assert run["character_prompt"] == "穆斯林卡通女性"
+    assert run["fixed_scene_prompt"] == "明亮客厅"
+
+
 def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png()])

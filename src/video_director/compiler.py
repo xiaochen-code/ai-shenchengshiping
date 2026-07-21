@@ -13,6 +13,8 @@ MAX_VIDEO_PROMPT_CHARS = 1900
 
 _DEFAULT_VIDEO_LIMITS = {
     "creative": 48,
+    "character": 72,
+    "fixed_scene": 72,
     "appearance": 150,
     "forbidden": 64,
     "scene": 12,
@@ -31,6 +33,8 @@ _DEFAULT_VIDEO_LIMITS = {
 
 _TIGHT_VIDEO_LIMITS = {
     "creative": 32,
+    "character": 48,
+    "fixed_scene": 48,
     "appearance": 100,
     "forbidden": 36,
     "scene": 9,
@@ -53,7 +57,13 @@ def _compact(value: str, limit: int) -> str:
     return compact if len(compact) <= limit else compact[: limit - 1] + "…"
 
 
-def compile_board_prompt(plan: CreativePlan, product: ProductAnalysis) -> str:
+def compile_board_prompt(
+    plan: CreativePlan,
+    product: ProductAnalysis,
+    *,
+    character_prompt: str = "",
+    fixed_scene_prompt: str = "",
+) -> str:
     dimensions = product.dimensions
     lines = [
         "【任务】根据输入的产品原图，生成一张16:9电影级画板/分镜脚本板/影视项目提案板。",
@@ -76,6 +86,10 @@ def compile_board_prompt(plan: CreativePlan, product: ProductAnalysis) -> str:
         f"【构图】{plan.composition}",
         "【8个分镜画面】每个镜头必须有独立画面缩略图，并清楚标注“镜头1”至“镜头8”。",
     ]
+    if character_prompt.strip():
+        lines.insert(7, f"【固定人物】{character_prompt.strip()}。所有人物画面保持身份、服装与整体造型一致。")
+    if fixed_scene_prompt.strip():
+        lines.insert(8, f"【固定场景】{fixed_scene_prompt.strip()}。保持主要环境一致，可改变机位、构图和人物动作。")
     lines.extend(
         f"镜头{shot.number}｜画面：{shot.visual}｜对白：{shot.dialogue_ms_my or '无'}｜卖点：{shot.selling_point}"
         for shot in plan.shot_outline
@@ -97,11 +111,16 @@ def compile_seedance_prompt(
     storyboard: Storyboard,
     product: ProductAnalysis,
     creative_request: str,
+    *,
+    character_prompt: str = "",
+    fixed_scene_prompt: str = "",
 ) -> str:
     prompt = _render_seedance_prompt(
         storyboard,
         product,
         creative_request,
+        character_prompt,
+        fixed_scene_prompt,
         _DEFAULT_VIDEO_LIMITS,
     )
     if len(prompt) <= MAX_VIDEO_PROMPT_CHARS:
@@ -111,6 +130,8 @@ def compile_seedance_prompt(
         storyboard,
         product,
         creative_request,
+        character_prompt,
+        fixed_scene_prompt,
         _TIGHT_VIDEO_LIMITS,
     )
     if len(prompt) > MAX_VIDEO_PROMPT_CHARS:
@@ -122,6 +143,8 @@ def _render_seedance_prompt(
     storyboard: Storyboard,
     product: ProductAnalysis,
     creative_request: str,
+    character_prompt: str,
+    fixed_scene_prompt: str,
     limits: dict[str, int],
 ) -> str:
     lines = [
@@ -129,6 +152,10 @@ def _render_seedance_prompt(
         f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
         f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
     ]
+    if character_prompt.strip():
+        lines.append(f"人物设定：{_compact(character_prompt, limits['character'])}；全片保持身份与造型一致")
+    if fixed_scene_prompt.strip():
+        lines.append(f"固定场景：{_compact(fixed_scene_prompt, limits['fixed_scene'])}；保持主环境，可变化机位构图动作")
     if product.forbidden_claims:
         lines.append(
             f"禁用宣称：{_compact('；'.join(product.forbidden_claims), limits['forbidden'])}"

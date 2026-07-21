@@ -28,6 +28,7 @@ from video_director.importers.catalog_files import (
 )
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
+from video_director.prompt_presets import PromptPresetRepository
 from video_director.providers.errors import TransientProviderError
 from video_director.quick_batch import (
     QuickBatchService,
@@ -115,6 +116,7 @@ class Services:
     batch_scheduler: BatchScheduler
     quick_batch: QuickBatchService
     product_index: ProductVectorIndex
+    prompt_presets: PromptPresetRepository
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -219,6 +221,7 @@ def build_services(
         batch_scheduler=batch_scheduler,
         quick_batch=QuickBatchService(db, settings, products, runs),
         product_index=product_index,
+        prompt_presets=PromptPresetRepository(db),
     )
 
 
@@ -923,6 +926,8 @@ def new_run_page(request: Request, product_id: str | None = None) -> HTMLRespons
         {
             "products": services.products.list_confirmed(),
             "selected_product_id": product_id,
+            "character_presets": services.prompt_presets.list_active("character"),
+            "scene_presets": services.prompt_presets.list_active("scene"),
             **cost_context(services.settings),
         },
     )
@@ -933,6 +938,8 @@ def create_run(
     request: Request,
     product_id: Annotated[str, Form()],
     creative_request: Annotated[str, Form()] = "",
+    character_prompt: Annotated[str, Form()] = "",
+    fixed_scene_prompt: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
@@ -940,7 +947,13 @@ def create_run(
         snapshot = services.products.snapshot(product_id)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    run_id = services.runs.create(product_id, snapshot, creative_request)
+    run_id = services.runs.create(
+        product_id,
+        snapshot,
+        creative_request,
+        character_prompt=character_prompt,
+        fixed_scene_prompt=fixed_scene_prompt,
+    )
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 

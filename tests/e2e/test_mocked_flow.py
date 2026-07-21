@@ -36,3 +36,32 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     ]
     assert len(references) == 1
     assert references[0]["role"] == "reference_image"
+
+
+def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
+    product_id = local_system.create_confirmed_product()
+    run_id = local_system.runs.create(
+        product_id,
+        local_system.services.products.snapshot(product_id),
+        "突出便携",
+        character_prompt="穆斯林卡通女性",
+        fixed_scene_prompt="明亮客厅",
+    )
+
+    local_system.run_until_idle()
+
+    creative_text = local_system.openai.structured_calls[0][2]
+    storyboard_text = local_system.openai.structured_calls[1][2]
+    assert "人物设定：穆斯林卡通女性" in creative_text
+    assert "固定场景：明亮客厅" in creative_text
+    assert "人物设定：穆斯林卡通女性" in storyboard_text
+    assert "固定场景：明亮客厅" in storyboard_text
+    board_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
+    board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
+    assert "【固定人物】穆斯林卡通女性" in board_path.read_text()
+    seedance_text = next(
+        item["text"] for item in local_system.seedance_request["content"]
+        if item["type"] == "text"
+    )
+    assert "人物设定：穆斯林卡通女性" in seedance_text
+    assert "固定场景：明亮客厅" in seedance_text
