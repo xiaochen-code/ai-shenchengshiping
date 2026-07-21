@@ -12,9 +12,11 @@ document.querySelectorAll("[data-file-caption]").forEach((input) => {
   input.addEventListener("change", () => {
     const caption = document.getElementById(input.dataset.fileCaption);
     if (!caption) return;
-    caption.textContent = input.files.length
-      ? input.files[0].name
-      : input.dataset.emptyCaption;
+    caption.textContent = input.files.length > 1
+      ? `已选择 ${input.files.length} 张图片`
+      : input.files.length
+        ? input.files[0].name
+        : input.dataset.emptyCaption;
   });
 });
 

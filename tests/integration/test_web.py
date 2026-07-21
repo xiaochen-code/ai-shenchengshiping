@@ -214,6 +214,17 @@ def test_product_management_is_collapsed_unless_dimensions_are_missing(app_servi
     assert 'class="danger-zone"' in page.text
 
 
+def test_product_management_styles_are_served(app_services) -> None:
+    css = TestClient(create_app(app_services)).get("/static/app.css").text
+    for selector in (
+        ".product-management",
+        ".dimension-editor",
+        ".compact-upload-zone",
+        ".danger-zone",
+    ):
+        assert selector in css
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"
