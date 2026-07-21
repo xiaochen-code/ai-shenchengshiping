@@ -36,3 +36,78 @@ def test_batch_state_rejects_illegal_transition(tmp_path: Path) -> None:
     batch_id = batches.create("brief.csv", "hash", "csv")
     with pytest.raises(ValueError, match="illegal batch state"):
         batches.set_batch_state(batch_id, "completed")
+
+
+def test_migrate_adds_unique_quick_start_key_to_existing_batches(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE batches (
+            id TEXT PRIMARY KEY,
+            source_name TEXT NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            import_type TEXT NOT NULL,
+            status TEXT NOT NULL,
+            total_items INTEGER NOT NULL DEFAULT 0,
+            matched_auto_count INTEGER NOT NULL DEFAULT 0,
+            review_required_count INTEGER NOT NULL DEFAULT 0,
+            unmatched_count INTEGER NOT NULL DEFAULT 0,
+            invalid_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO batches(
+            id,source_name,source_sha256,import_type,status,created_at,updated_at
+        ) VALUES('legacy','legacy.csv','legacy-hash','csv','draft','now','now');
+        """
+    )
+    connection.commit()
+    connection.close()
+    database = Database(path)
+
+    database.migrate()
+    database.migrate()
+
+    with database.connect() as connection:
+        legacy = connection.execute(
+            "SELECT quick_start_key,quick_request_sha256 FROM batches WHERE id='legacy'"
+        ).fetchone()
+    assert tuple(legacy) == (None, None)
+    with database.transaction() as connection:
+        connection.execute(
+            """INSERT INTO batches(
+               id,source_name,source_sha256,import_type,status,quick_start_key,
+               quick_request_sha256,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (
+                "quick-one",
+                "quick",
+                "source-one",
+                "product_selection",
+                "running",
+                "one-time-key",
+                "request-one",
+                "now",
+                "now",
+            ),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        with database.transaction() as connection:
+            connection.execute(
+                """INSERT INTO batches(
+                   id,source_name,source_sha256,import_type,status,quick_start_key,
+                   quick_request_sha256,created_at,updated_at
+                   ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    "quick-two",
+                    "quick",
+                    "source-two",
+                    "product_selection",
+                    "running",
+                    "one-time-key",
+                    "request-two",
+                    "now",
+                    "now",
+                ),
+            )

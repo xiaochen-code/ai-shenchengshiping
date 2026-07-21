@@ -214,3 +214,14 @@ def test_preview_rejects_default_concurrency_above_global(
 
     with pytest.raises(ValueError, match="默认并发不能超过全局并发"):
         quick_service.preview([confirmed_products[0]])
+
+
+def test_preview_rejects_unsupported_budget_profile(
+    quick_service, confirmed_products
+):
+    quick_service.settings = quick_service.settings.model_copy(
+        update={"openai_reasoning_effort": "high"}
+    )
+
+    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
+        quick_service.preview([confirmed_products[0]])

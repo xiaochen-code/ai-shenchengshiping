@@ -44,6 +44,8 @@ class BatchRepository:
         estimated_total_cost: float,
         budget_limit: float,
         concurrency_limit: int,
+        quick_start_key: str,
+        quick_request_sha256: str,
     ) -> str:
         batch_id = str(uuid.uuid4())
         timestamp = now()
@@ -52,8 +54,9 @@ class BatchRepository:
             """INSERT INTO batches(
                id,source_name,source_sha256,import_type,status,total_items,
                estimated_cost_per_item,estimated_total_cost,budget_limit,
-               concurrency_limit,started_at,created_at,updated_at
-               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               concurrency_limit,quick_start_key,quick_request_sha256,
+               started_at,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 batch_id,
                 source_name,
@@ -65,6 +68,8 @@ class BatchRepository:
                 estimated_total_cost,
                 budget_limit,
                 concurrency_limit,
+                quick_start_key,
+                quick_request_sha256,
                 timestamp,
                 timestamp,
                 timestamp,

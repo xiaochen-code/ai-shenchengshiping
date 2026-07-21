@@ -132,6 +132,8 @@ CREATE TABLE IF NOT EXISTS batches (
     estimated_total_cost REAL NOT NULL DEFAULT 0,
     budget_limit REAL,
     concurrency_limit INTEGER NOT NULL DEFAULT 2,
+    quick_start_key TEXT,
+    quick_request_sha256 TEXT,
     started_at TEXT,
     paused_at TEXT,
     completed_at TEXT,

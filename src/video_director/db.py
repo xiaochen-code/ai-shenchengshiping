@@ -120,6 +120,8 @@ class Database:
             "estimated_total_cost": "REAL NOT NULL DEFAULT 0",
             "budget_limit": "REAL",
             "concurrency_limit": "INTEGER NOT NULL DEFAULT 2",
+            "quick_start_key": "TEXT",
+            "quick_request_sha256": "TEXT",
             "started_at": "TEXT",
             "paused_at": "TEXT",
             "completed_at": "TEXT",
@@ -140,6 +142,10 @@ class Database:
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_batch_items_run_id "
             "ON batch_items(run_id) WHERE run_id IS NOT NULL"
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_batches_quick_start_key "
+            "ON batches(quick_start_key) WHERE quick_start_key IS NOT NULL"
         )
 
     def migrate(self) -> None:

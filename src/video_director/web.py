@@ -29,7 +29,11 @@ from video_director.importers.catalog_files import (
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.providers.errors import TransientProviderError
-from video_director.quick_batch import QuickBatchService, QuickBatchValidationError
+from video_director.quick_batch import (
+    QuickBatchService,
+    QuickBatchStartKeyError,
+    QuickBatchValidationError,
+)
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -301,6 +305,7 @@ def quick_batch_confirmation_response(
     overrides: dict[str, str] | None = None,
     budget_limit: str | float | None = None,
     concurrency_limit: str | int | None = None,
+    start_key: str = "",
     status_code: int = 200,
 ) -> HTMLResponse:
     return templates.TemplateResponse(
@@ -313,6 +318,7 @@ def quick_batch_confirmation_response(
             "overrides": overrides or {},
             "budget_limit": budget_limit,
             "concurrency_limit": concurrency_limit,
+            "start_key": start_key,
         },
         status_code=status_code,
     )
@@ -346,7 +352,11 @@ def quick_batch_confirm(
             issues=quick_batch_issue_messages(error),
             status_code=422,
         )
-    return quick_batch_confirmation_response(request, preview=preview)
+    return quick_batch_confirmation_response(
+        request,
+        preview=preview,
+        start_key=uuid4().hex,
+    )
 
 
 @router.post("/batches/quick/start")
@@ -362,6 +372,7 @@ async def quick_batch_start(request: Request) -> Response:
     }
     budget_value = str(form.get("budget_limit", ""))
     concurrency_value = str(form.get("concurrency_limit", ""))
+    start_key = str(form.get("start_key", ""))
     try:
         if not product_ids:
             raise ValueError("请至少选择一个可生成产品")
@@ -379,12 +390,16 @@ async def quick_batch_start(request: Request) -> Response:
             overrides,
             budget_limit,
             concurrency_limit,
+            start_key=start_key,
         )
     except ValueError as error:
         try:
             preview = services.quick_batch.preview(product_ids)
         except ValueError:
             preview = None
+        retry_start_key = (
+            uuid4().hex if isinstance(error, QuickBatchStartKeyError) else start_key
+        )
         return quick_batch_confirmation_response(
             request,
             preview=preview,
@@ -393,6 +408,7 @@ async def quick_batch_start(request: Request) -> Response:
             overrides=overrides,
             budget_limit=budget_value or None,
             concurrency_limit=concurrency_value or None,
+            start_key=retry_start_key,
             status_code=422,
         )
     return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)

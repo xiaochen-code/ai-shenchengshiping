@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
+import hashlib
+import json
 from math import isfinite
 import sqlite3
 
@@ -45,6 +47,10 @@ class QuickBatchValidationError(ValueError):
         )
 
 
+class QuickBatchStartKeyError(ValueError):
+    """A start credential that cannot safely identify this request."""
+
+
 class QuickBatchService:
     def __init__(
         self,
@@ -60,6 +66,7 @@ class QuickBatchService:
         self.batches = BatchRepository(db)
 
     def preview(self, product_ids: list[str]) -> QuickBatchPreview:
+        self.settings.assert_budget_profile()
         unique_ids = list(dict.fromkeys(product_ids))
         if not unique_ids:
             raise ValueError("请至少选择一个可生成产品")
@@ -85,32 +92,56 @@ class QuickBatchService:
         per_product_creative_requests: dict[str, str],
         budget_limit: float,
         concurrency_limit: int,
+        *,
+        start_key: str,
     ) -> str:
         unique_ids = list(dict.fromkeys(product_ids))
         if not unique_ids:
             raise ValueError("请至少选择一个可生成产品")
-        if len(unique_ids) > self.settings.batch_max_items:
-            raise ValueError(
-                f"一次最多选择 {self.settings.batch_max_items} 个产品，"
-                f"不能超过 {self.settings.batch_max_items}"
-            )
+        normalized_start_key = start_key.strip()
+        if not normalized_start_key or len(normalized_start_key) > 128:
+            raise QuickBatchStartKeyError("快速批次启动凭证无效")
+        if not isfinite(budget_limit):
+            raise ValueError("预算上限低于当前预估")
+        if type(concurrency_limit) is not int:
+            raise ValueError("并发必须是整数")
+        request_sha256 = self._request_sha256(
+            unique_ids,
+            global_creative_request,
+            per_product_creative_requests,
+            budget_limit,
+            concurrency_limit,
+        )
         with self.db.transaction() as connection:
+            existing = connection.execute(
+                """SELECT id,quick_request_sha256 FROM batches
+                   WHERE quick_start_key=?""",
+                (normalized_start_key,),
+            ).fetchone()
+            if existing is not None:
+                if existing["quick_request_sha256"] != request_sha256:
+                    raise QuickBatchStartKeyError(
+                        "快速批次启动凭证已用于不同请求"
+                    )
+                return str(existing["id"])
+            if len(unique_ids) > self.settings.batch_max_items:
+                raise ValueError(
+                    f"一次最多选择 {self.settings.batch_max_items} 个产品，"
+                    f"不能超过 {self.settings.batch_max_items}"
+                )
+            if not 1 <= concurrency_limit <= self.settings.global_batch_concurrency:
+                raise ValueError(
+                    f"并发必须为 1 到 {self.settings.global_batch_concurrency} 之间的整数"
+                )
+            self.settings.assert_budget_profile()
             products = self._validated_products(connection, unique_ids)
             estimated_cost_per_item = self.settings.estimated_run_cost_cny
             estimated_total_cost = round(
                 len(products) * estimated_cost_per_item,
                 2,
             )
-            if not isfinite(budget_limit) or budget_limit < estimated_total_cost:
+            if budget_limit < estimated_total_cost:
                 raise ValueError("预算上限低于当前预估")
-            if (
-                type(concurrency_limit) is not int
-                or concurrency_limit < 1
-                or concurrency_limit > self.settings.global_batch_concurrency
-            ):
-                raise ValueError(
-                    f"并发必须为 1 到 {self.settings.global_batch_concurrency} 之间的整数"
-                )
             source_name = (
                 f"产品库快速批次 · {datetime.now().astimezone():%Y-%m-%d %H:%M}"
             )
@@ -121,6 +152,8 @@ class QuickBatchService:
                 estimated_total_cost,
                 budget_limit,
                 concurrency_limit,
+                normalized_start_key,
+                request_sha256,
             )
             global_request = global_creative_request.strip()
             for product in products:
@@ -157,6 +190,37 @@ class QuickBatchService:
                     run_id,
                 )
         return batch_id
+
+    @staticmethod
+    def _request_sha256(
+        product_ids: list[str],
+        global_creative_request: str,
+        per_product_creative_requests: dict[str, str],
+        budget_limit: float,
+        concurrency_limit: int,
+    ) -> str:
+        canonical = {
+            "budget_limit": budget_limit,
+            "concurrency_limit": concurrency_limit,
+            "global_creative_request": global_creative_request.strip(),
+            "per_product_creative_requests": [
+                {
+                    "creative_request": per_product_creative_requests.get(
+                        product_id, ""
+                    ).strip(),
+                    "product_id": product_id,
+                }
+                for product_id in product_ids
+            ],
+            "product_ids": product_ids,
+        }
+        encoded = json.dumps(
+            canonical,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     def _validated_products(
         self, connection: sqlite3.Connection, product_ids: list[str]

@@ -66,6 +66,7 @@ def test_start_creates_bound_runs_with_resolved_preferences(local_system):
         {first: " 第一条专属偏好 ", second: "   "},
         total,
         2,
+        start_key="resolved-preferences",
     )
 
     batch = local_system.services.batches.get(batch_id)
@@ -109,9 +110,11 @@ def test_start_recalculates_budget_and_checks_concurrency(local_system):
     estimate = local_system.services.settings.estimated_run_cost_cny
 
     with pytest.raises(ValueError, match="低于当前预估"):
-        service.start([product_id], "", {}, estimate - 0.01, 1)
+        service.start(
+            [product_id], "", {}, estimate - 0.01, 1, start_key="low-budget"
+        )
     with pytest.raises(ValueError, match="并发"):
-        service.start([product_id], "", {}, estimate, 0)
+        service.start([product_id], "", {}, estimate, 0, start_key="zero-slots")
     with pytest.raises(ValueError, match="并发"):
         service.start(
             [product_id],
@@ -119,11 +122,153 @@ def test_start_recalculates_budget_and_checks_concurrency(local_system):
             {},
             estimate,
             local_system.services.settings.global_batch_concurrency + 1,
+            start_key="too-many-slots",
         )
     with pytest.raises(ValueError, match="并发"):
-        service.start([product_id], "", {}, estimate, 1.5)  # type: ignore[arg-type]
+        service.start(  # type: ignore[arg-type]
+            [product_id], "", {}, estimate, 1.5, start_key="float-slots"
+        )
     with pytest.raises(ValueError, match="并发"):
-        service.start([product_id], "", {}, estimate, True)
+        service.start([product_id], "", {}, estimate, True, start_key="bool-slots")
+
+
+def test_start_rejects_unsupported_budget_profile_without_writes(local_system):
+    product_id = local_system.create_confirmed_product()
+    service = quick_service(local_system)
+    service.settings = service.settings.model_copy(
+        update={"openai_reasoning_effort": "high"}
+    )
+    with local_system.services.db.connect() as connection:
+        before = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+
+    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
+        service.start(
+            [product_id],
+            "",
+            {},
+            local_system.services.settings.estimated_run_cost_cny,
+            1,
+            start_key="unsupported-profile",
+        )
+
+    with local_system.services.db.connect() as connection:
+        after = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+    assert after == before
+
+
+def test_start_same_key_and_request_returns_original_batch(local_system):
+    product_id = local_system.create_confirmed_product()
+    service = quick_service(local_system)
+    estimate = local_system.services.settings.estimated_run_cost_cny
+
+    first = service.start(
+        [product_id],
+        "  统一偏好  ",
+        {product_id: "  专属偏好  "},
+        estimate,
+        1,
+        start_key="one-time-start-key",
+    )
+    duplicate = service.start(
+        [product_id, product_id],
+        "统一偏好",
+        {product_id: "专属偏好"},
+        estimate,
+        1,
+        start_key="one-time-start-key",
+    )
+
+    assert duplicate == first
+    with local_system.services.db.connect() as connection:
+        counts = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+        stored = connection.execute(
+            """SELECT quick_start_key,quick_request_sha256 FROM batches
+               WHERE id=?""",
+            (first,),
+        ).fetchone()
+    assert counts == (1, 1, 1, 10)
+    assert tuple(stored)[0] == "one-time-start-key"
+    assert len(str(tuple(stored)[1])) == 64
+
+
+def test_start_same_key_with_changed_request_is_rejected_without_writes(
+    local_system,
+):
+    product_id = local_system.create_confirmed_product()
+    service = quick_service(local_system)
+    estimate = local_system.services.settings.estimated_run_cost_cny
+    service.start(
+        [product_id],
+        "原始偏好",
+        {},
+        estimate,
+        1,
+        start_key="reused-start-key",
+    )
+    with local_system.services.db.connect() as connection:
+        before = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+
+    with pytest.raises(ValueError, match="已用于不同请求"):
+        service.start(
+            [product_id],
+            "被修改的偏好",
+            {},
+            estimate,
+            1,
+            start_key="reused-start-key",
+        )
+
+    with local_system.services.db.connect() as connection:
+        after = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+    assert after == before
+
+
+def test_start_duplicate_returns_original_after_runtime_limits_change(local_system):
+    first_product = local_system.create_confirmed_product()
+    second_product = create_confirmed_product(
+        local_system,
+        sku="SECOND-PRODUCT",
+        name="Second Product",
+    )
+    service = quick_service(local_system)
+    total = round(2 * service.settings.estimated_run_cost_cny, 2)
+    batch_id = service.start(
+        [first_product, second_product],
+        "统一偏好",
+        {},
+        total,
+        2,
+        start_key="limits-changed-after-start",
+    )
+    service.settings = service.settings.model_copy(
+        update={"batch_max_items": 1, "global_batch_concurrency": 1}
+    )
+
+    duplicate = service.start(
+        [first_product, second_product],
+        "统一偏好",
+        {},
+        total,
+        2,
+        start_key="limits-changed-after-start",
+    )
+
+    assert duplicate == batch_id
 
 
 def test_start_accepts_same_named_products_without_skus(local_system):
@@ -133,7 +278,14 @@ def test_start_accepts_same_named_products_without_skus(local_system):
     service = quick_service(local_system)
     total = round(2 * local_system.services.settings.estimated_run_cost_cny, 2)
 
-    batch_id = service.start([first, second], "same request", {}, total, 1)
+    batch_id = service.start(
+        [first, second],
+        "same request",
+        {},
+        total,
+        1,
+        start_key="same-name-no-sku",
+    )
 
     items = local_system.services.batches.list_items(batch_id)
     assert [item["product_id"] for item in items] == [first, second]
@@ -163,6 +315,7 @@ def test_start_rolls_back_batch_items_runs_and_stages_on_binding_failure(
             {},
             local_system.services.settings.estimated_run_cost_cny,
             1,
+            start_key="rollback-binding",
         )
 
     with local_system.services.db.connect() as connection:

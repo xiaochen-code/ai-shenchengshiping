@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -46,6 +48,9 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     assert f'name="creative_request__{product_id}"' in page.text
     assert page.text.count('<form action="/batches/quick/start"') == 1
     assert page.text.count('type="submit"') == 1
+    start_key = re.search(r'name="start_key" value="([^"]+)"', page.text)
+    assert start_key is not None
+    assert len(start_key.group(1)) >= 32
     assert f"预计 ¥{services.settings.estimated_run_cost_cny:.2f}" in page.text
     assert services.runs.list_recent() == []
 
@@ -98,6 +103,7 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
         "/batches/quick/start",
         data={
             "product_ids": product_id,
+            "start_key": "exact-override-key",
             "global_creative_request": "统一偏好",
             f"creative_request__{product_id}": "专属偏好",
             f"creative_request__{product_id}__shadow": "错误覆盖",
@@ -113,6 +119,115 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
     assert captured_overrides == {product_id: "专属偏好"}
     run = services.runs.list_recent()[0]
     assert run["creative_request"] == "专属偏好"
+
+
+def test_quick_start_duplicate_submit_redirects_to_original_batch(local_system):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    client = TestClient(create_app(services))
+    confirmation = client.post(
+        "/batches/quick/confirm", data={"product_ids": product_id}
+    )
+    start_key = re.search(
+        r'name="start_key" value="([^"]+)"', confirmation.text
+    )
+    assert start_key is not None
+    form = {
+        "start_key": start_key.group(1),
+        "product_ids": product_id,
+        "global_creative_request": "统一偏好",
+        "budget_limit": str(services.settings.estimated_run_cost_cny),
+        "concurrency_limit": "1",
+    }
+
+    first = client.post("/batches/quick/start", data=form, follow_redirects=False)
+    duplicate = client.post(
+        "/batches/quick/start", data=form, follow_redirects=False
+    )
+
+    assert first.status_code == 303
+    assert duplicate.status_code == 303
+    assert duplicate.headers["location"] == first.headers["location"]
+    with services.db.connect() as connection:
+        counts = tuple(
+            int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ("batches", "batch_items", "runs", "stages")
+        )
+    assert counts == (1, 1, 1, 10)
+
+
+@pytest.mark.parametrize("submitted_key", ["", "x" * 129])
+def test_invalid_quick_start_key_is_replaced_on_retry_page(
+    local_system,
+    submitted_key,
+):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    client = TestClient(create_app(services))
+    form = {
+        "start_key": submitted_key,
+        "product_ids": product_id,
+        "global_creative_request": "统一偏好",
+        "budget_limit": str(services.settings.estimated_run_cost_cny),
+        "concurrency_limit": "1",
+    }
+
+    rejected = client.post("/batches/quick/start", data=form)
+
+    assert rejected.status_code == 422
+    replacement = re.search(
+        r'name="start_key" value="([^"]+)"', rejected.text
+    )
+    assert replacement is not None
+    assert len(replacement.group(1)) >= 32
+    assert replacement.group(1) != submitted_key
+
+    form["start_key"] = replacement.group(1)
+    retried = client.post(
+        "/batches/quick/start",
+        data=form,
+        follow_redirects=False,
+    )
+    assert retried.status_code == 303
+
+
+def test_conflicting_quick_start_key_is_replaced_on_retry_page(local_system):
+    product_id = local_system.create_confirmed_product()
+    services = local_system.services
+    client = TestClient(create_app(services))
+    start_key = "conflicting-request-key"
+    form = {
+        "start_key": start_key,
+        "product_ids": product_id,
+        "global_creative_request": "原始偏好",
+        "budget_limit": str(services.settings.estimated_run_cost_cny),
+        "concurrency_limit": "1",
+    }
+    created = client.post(
+        "/batches/quick/start",
+        data=form,
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+
+    form["global_creative_request"] = "修改后的偏好"
+    rejected = client.post("/batches/quick/start", data=form)
+
+    assert rejected.status_code == 422
+    replacement = re.search(
+        r'name="start_key" value="([^"]+)"', rejected.text
+    )
+    assert replacement is not None
+    assert replacement.group(1) != start_key
+
+    form["start_key"] = replacement.group(1)
+    retried = client.post(
+        "/batches/quick/start",
+        data=form,
+        follow_redirects=False,
+    )
+    assert retried.status_code == 303
+    assert quick_batch_counts(services) == (2, 2)
 
 
 @pytest.mark.parametrize(
@@ -140,6 +255,7 @@ def test_quick_start_rechecks_budget_and_concurrency_without_partial_writes(
         "/batches/quick/start",
         data={
             "product_ids": product_id,
+            "start_key": "invalid-budget-or-concurrency",
             "global_creative_request": "统一偏好",
             "budget_limit": str(estimate + budget_delta),
             "concurrency_limit": str(submitted_concurrency),
@@ -149,6 +265,11 @@ def test_quick_start_rechecks_budget_and_concurrency_without_partial_writes(
     assert response.status_code == 422
     assert "统一创意偏好" in response.text
     assert "预算上限低于当前预估" in response.text or "并发必须为" in response.text
+    retained_key = re.search(
+        r'name="start_key" value="([^"]+)"', response.text
+    )
+    assert retained_key is not None
+    assert retained_key.group(1) == "invalid-budget-or-concurrency"
     assert quick_batch_counts(services) == (0, 0)
 
 
@@ -166,6 +287,7 @@ def test_quick_start_revalidates_product_state_before_writing(local_system):
         "/batches/quick/start",
         data={
             "product_ids": product_id,
+            "start_key": "stale-product",
             "global_creative_request": "",
             "budget_limit": str(estimate),
             "concurrency_limit": "1",

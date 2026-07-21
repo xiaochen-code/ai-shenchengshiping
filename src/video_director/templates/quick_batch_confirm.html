@@ -21,6 +21,7 @@
 
 {% if preview %}
 <form action="/batches/quick/start" method="post" class="quick-confirm-form">
+  <input type="hidden" name="start_key" value="{{ start_key }}">
   <div class="quick-confirm-layout">
     <section class="panel quick-confirm-products" aria-labelledby="quick-confirm-products-title">
       <div class="panel-heading">
