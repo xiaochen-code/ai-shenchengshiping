@@ -52,6 +52,11 @@ class Database:
             "color": "TEXT NOT NULL DEFAULT ''",
             "variant_attributes_json": "TEXT NOT NULL DEFAULT '{}'",
             "index_status": "TEXT NOT NULL DEFAULT 'pending'",
+            "dimension_length": "REAL",
+            "dimension_width": "REAL",
+            "dimension_height": "REAL",
+            "dimension_unit": "TEXT",
+            "archived_at": "TEXT",
         }
         columns = self._columns(connection, "products")
         for name, declaration in additions.items():

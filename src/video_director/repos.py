@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from video_director.catalog import CatalogRow, normalize_identifier
+from video_director.catalog import CatalogRow, ProductDimensions, normalize_identifier
 from video_director.db import Database
 from video_director.models import ProductAnalysis
 from video_director.storage import StoredFile
@@ -307,6 +307,37 @@ class ProductRepository:
         if row is None:
             raise ValueError("product not found")
         return dict(row)
+
+    def set_dimensions(self, product_id: str, dimensions: ProductDimensions) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,analysis_json=NULL,
+                   analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                   updated_at=? WHERE id=?""",
+                (
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    now(),
+                    product_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("product not found")
+
+    def has_dimensions(self, product_id: str) -> bool:
+        product = self.get(product_id)
+        return all(
+            product[key] is not None
+            for key in (
+                "dimension_length",
+                "dimension_width",
+                "dimension_height",
+                "dimension_unit",
+            )
+        )
 
     def image_paths(self, product_id: str) -> list[Path]:
         if self.data_dir is None:

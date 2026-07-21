@@ -10,6 +10,15 @@ def normalize_identifier(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", normalized)
 
 
+class ProductDimensions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    length: float = Field(gt=0, allow_inf_nan=False)
+    width: float = Field(gt=0, allow_inf_nan=False)
+    height: float = Field(gt=0, allow_inf_nan=False)
+    unit: Literal["mm", "cm"]
+
+
 class CatalogRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -36,7 +36,8 @@ def test_migrate_backfills_family_without_inventing_sku(tmp_path: Path) -> None:
 
     with database.connect() as connection:
         product = connection.execute(
-            "SELECT family_id,sku,sku_normalized FROM products "
+            "SELECT family_id,sku,sku_normalized,dimension_length,dimension_width,"
+            "dimension_height,dimension_unit,archived_at FROM products "
             "WHERE id='legacy-product'"
         ).fetchone()
         family = connection.execute(
@@ -44,6 +45,11 @@ def test_migrate_backfills_family_without_inventing_sku(tmp_path: Path) -> None:
         ).fetchone()
     assert product["sku"] is None
     assert product["sku_normalized"] is None
+    assert product["dimension_length"] is None
+    assert product["dimension_width"] is None
+    assert product["dimension_height"] is None
+    assert product["dimension_unit"] is None
+    assert product["archived_at"] is None
     assert family["name"] == "Pink Dryer"
 
 

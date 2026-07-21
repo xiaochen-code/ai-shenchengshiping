@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
+from video_director.catalog import ProductDimensions
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.models import ProductAnalysis
@@ -78,6 +79,36 @@ def test_storage_hashes_and_blocks_path_escape(tmp_path: Path) -> None:
     assert stored.sha256 == "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
     with pytest.raises(ValueError, match="escapes data directory"):
         store.atomic_write(Path("../secret"), b"x")
+
+
+def test_setting_dimensions_resets_analysis(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    products = ProductRepository(db)
+    product_id = products.create("Cup", "", sku="CUP-1", family_name="Cup")
+    products.save_analysis(product_id, analysis())
+
+    products.set_dimensions(
+        product_id,
+        ProductDimensions(length=25, width=8, height=10, unit="cm"),
+    )
+
+    product = products.get(product_id)
+    assert (
+        product["dimension_length"],
+        product["dimension_width"],
+        product["dimension_height"],
+        product["dimension_unit"],
+    ) == (25, 8, 10, "cm")
+    assert product["analysis_status"] == "draft"
+    assert product["analysis_json"] is None
+    assert products.has_dimensions(product_id) is True
+
+
+@pytest.mark.parametrize("value", [0, -1, float("inf"), float("nan")])
+def test_dimensions_require_positive_finite_values(value: float) -> None:
+    with pytest.raises(ValidationError):
+        ProductDimensions(length=value, width=8, height=10, unit="cm")
 
 
 def test_only_confirmed_product_returns_snapshot(tmp_path: Path) -> None:
