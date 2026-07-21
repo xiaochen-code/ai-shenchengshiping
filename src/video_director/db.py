@@ -149,6 +149,28 @@ class Database:
             "ON batches(quick_start_key) WHERE quick_start_key IS NOT NULL"
         )
 
+    def _migrate_generation_controls(self, connection: sqlite3.Connection) -> None:
+        additions = {
+            "runs": {
+                "character_prompt": "TEXT NOT NULL DEFAULT ''",
+                "fixed_scene_prompt": "TEXT NOT NULL DEFAULT ''",
+            },
+            "batches": {
+                "consecutive_failure_count": "INTEGER NOT NULL DEFAULT 0",
+                "auto_paused_at": "TEXT",
+                "auto_pause_reason": "TEXT",
+            },
+            "batch_items": {
+                "terminal_counted_at": "TEXT",
+            },
+        }
+        for table, columns in additions.items():
+            for name, declaration in columns.items():
+                if name not in self._columns(connection, table):
+                    connection.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
+                    )
+
     def migrate(self) -> None:
         with self.connect() as connection:
             connection.executescript(
@@ -156,4 +178,5 @@ class Database:
             )
             self._migrate_product_catalog(connection)
             self._migrate_batch_orchestration(connection)
+            self._migrate_generation_controls(connection)
             connection.commit()

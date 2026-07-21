@@ -625,6 +625,9 @@ class RunRepository:
         product_id: str,
         snapshot: dict[str, object],
         creative_request: str,
+        *,
+        character_prompt: str = "",
+        fixed_scene_prompt: str = "",
     ) -> str:
         with self.db.transaction() as connection:
             return self.create_in_transaction(
@@ -632,6 +635,8 @@ class RunRepository:
                 product_id,
                 snapshot,
                 creative_request,
+                character_prompt=character_prompt,
+                fixed_scene_prompt=fixed_scene_prompt,
             )
 
     def create_in_transaction(
@@ -641,18 +646,22 @@ class RunRepository:
         snapshot: dict[str, object],
         creative_request: str,
         *,
+        character_prompt: str = "",
+        fixed_scene_prompt: str = "",
         initial_status: str = "queued",
     ) -> str:
         run_id = str(uuid.uuid4())
         connection.execute(
             """INSERT INTO runs(
-               id,product_id,product_snapshot_json,creative_request,status,
-               current_stage,created_at) VALUES(?,?,?,?,?,?,?)""",
+               id,product_id,product_snapshot_json,creative_request,character_prompt,
+               fixed_scene_prompt,status,current_stage,created_at) VALUES(?,?,?,?,?,?,?,?,?)""",
             (
                 run_id,
                 product_id,
                 json.dumps(snapshot, ensure_ascii=False),
                 creative_request.strip(),
+                character_prompt.strip(),
+                fixed_scene_prompt.strip(),
                 initial_status,
                 STAGES[0],
                 now(),

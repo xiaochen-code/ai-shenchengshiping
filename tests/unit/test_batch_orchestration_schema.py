@@ -6,6 +6,41 @@ import pytest
 from video_director.batch_repos import BatchRepository
 from video_director.batches import NormalizedBrief
 from video_director.db import Database
+from video_director.repos import RunRepository
+
+
+def test_variant_prompt_and_circuit_columns_exist(local_system) -> None:
+    with local_system.services.db.connect() as connection:
+        run_columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+        batch_columns = {row[1] for row in connection.execute("PRAGMA table_info(batches)")}
+        item_columns = {row[1] for row in connection.execute("PRAGMA table_info(batch_items)")}
+    assert {"character_prompt", "fixed_scene_prompt"} <= run_columns
+    assert {"consecutive_failure_count", "auto_paused_at", "auto_pause_reason"} <= batch_columns
+    assert "terminal_counted_at" in item_columns
+
+
+def test_run_creation_trims_prompt_snapshots(tmp_path: Path) -> None:
+    database = Database(tmp_path / "app.db")
+    database.migrate()
+    with database.transaction() as connection:
+        connection.execute(
+            """INSERT INTO products(id,name,user_notes,analysis_status,created_at,updated_at)
+               VALUES('p1','P','','confirmed','now','now')"""
+        )
+
+    run_id = RunRepository(database).create(
+        "p1",
+        {"name": "P"},
+        "",
+        character_prompt="  Hero  ",
+        fixed_scene_prompt="  Studio  ",
+    )
+
+    with database.connect() as connection:
+        row = connection.execute(
+            "SELECT character_prompt,fixed_scene_prompt FROM runs WHERE id=?", (run_id,)
+        ).fetchone()
+    assert tuple(row) == ("Hero", "Studio")
 
 
 def test_batch_run_binding_is_unique_and_idempotent(tmp_path: Path) -> None:
