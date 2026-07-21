@@ -225,6 +225,56 @@ def test_product_management_styles_are_served(app_services) -> None:
         assert selector in css
 
 
+def test_product_library_selection_mode_marks_eligible_and_ineligible_products(
+    app_services,
+) -> None:
+    eligible = app_services.create_confirmed_product("Ready", [png()])
+    missing_dimensions = app_services.products.create(
+        "No Size", "", sku="NO-SIZE", family_name="Test"
+    )
+    client = TestClient(create_app(app_services))
+
+    library = client.get("/products?workspace=1")
+    page = client.get("/products?workspace=1&select=1")
+
+    assert 'href="/products?workspace=1&select=1"' in library.text
+    assert page.status_code == 200
+    assert 'action="/batches/quick/confirm"' in page.text
+    assert f'value="{eligible}"' in page.text
+    assert f'value="{missing_dimensions}"' in page.text
+    assert "待补尺寸" in page.text
+    assert "批量制作视频" in page.text
+    assert "取消选择" in page.text
+
+    eligible_card = page.text.split(f'id="product-{eligible}"', 1)[1].split(
+        "</article>", 1
+    )[0]
+    ineligible_card = page.text.split(
+        f'id="product-{missing_dimensions}"', 1
+    )[1].split("</article>", 1)[0]
+    assert " disabled" not in eligible_card
+    assert " disabled" in ineligible_card
+    assert "<form" not in eligible_card
+    assert "<details" not in eligible_card
+
+
+def test_product_library_selection_assets_are_served(app_services) -> None:
+    client = TestClient(create_app(app_services))
+
+    css = client.get("/static/app.css").text
+    javascript = client.get("/static/app.js").text
+
+    for selector in (
+        ".selection-product-card",
+        ".product-selection-control",
+        ".selection-ineligible-reason",
+        ".quick-batch-selection-bar",
+    ):
+        assert selector in css
+    assert "[data-quick-batch-selection]" in javascript
+    assert "data-selection-total" in javascript
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"

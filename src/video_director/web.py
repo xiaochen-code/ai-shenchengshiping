@@ -29,6 +29,7 @@ from video_director.importers.catalog_files import (
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.providers.errors import TransientProviderError
+from video_director.quick_batch import QuickBatchService
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
@@ -232,14 +233,24 @@ def root() -> RedirectResponse:
 def products_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
     archived_mode = request.query_params.get("archived") == "1"
+    workspace_mode = request.query_params.get("workspace") == "1"
+    selection_mode = workspace_mode and request.query_params.get("select") == "1"
+    products = (
+        services.products.list_archived()
+        if archived_mode
+        else services.products.list_all()
+    )
+    for product in products:
+        reasons = QuickBatchService.ineligibility_reasons(product)
+        product["quick_batch_eligible"] = not reasons
+        product["quick_batch_reason"] = "；".join(reasons)
     return templates.TemplateResponse(
         request,
         "products.html",
         {
-            "products": (
-                services.products.list_archived() if archived_mode else services.products.list_all()
-            ),
+            "products": products,
             "archived_mode": archived_mode,
+            "selection_mode": selection_mode,
             **cost_context(services.settings),
         },
     )

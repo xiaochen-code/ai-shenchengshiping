@@ -35,6 +35,26 @@ if (workspaceQuery && document.querySelector(".workspace-home")) {
   });
 }
 
+const selectionForm = document.querySelector("[data-quick-batch-selection]");
+if (selectionForm) {
+  const boxes = [...selectionForm.querySelectorAll('input[name="product_ids"]:not(:disabled)')];
+  const count = selectionForm.querySelector("[data-selection-count]");
+  const total = selectionForm.querySelector("[data-selection-total]");
+  const submit = selectionForm.querySelector('[type="submit"]');
+  const perItem = Number(selectionForm.dataset.estimatedCostPerItem);
+  const refresh = () => {
+    const selected = boxes.filter((box) => box.checked).length;
+    count.textContent = String(selected);
+    total.textContent = (selected * perItem).toFixed(2);
+    submit.disabled = selected === 0;
+    boxes.forEach((box) => {
+      box.closest("[data-selectable-product]")?.classList.toggle("is-selected", box.checked);
+    });
+  };
+  boxes.forEach((box) => box.addEventListener("change", refresh));
+  refresh();
+}
+
 document.querySelectorAll("[data-product-picker]").forEach((picker) => {
   const select = picker.querySelector("[data-product-picker-select]");
   const trigger = picker.querySelector("[data-product-picker-trigger]");

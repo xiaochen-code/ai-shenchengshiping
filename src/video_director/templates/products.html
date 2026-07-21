@@ -112,6 +112,9 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/></svg>
     创建视频
   </a>
+  {% if not selection_mode and not archived_mode %}
+  <a class="button button-secondary" href="/products?workspace=1&select=1">批量选择</a>
+  {% endif %}
   <a class="button button-secondary" href="/products/import">批量导入产品</a>
 </header>
 
@@ -181,9 +184,27 @@
   <span>{{ products | length }} 个资产</span>
 </section>
 
-<div class="product-grid">
+{% if selection_mode %}
+<form class="quick-batch-selection-form" method="post" action="/batches/quick/confirm"
+      data-quick-batch-selection data-estimated-cost-per-item="{{ '%.2f' | format(estimated_cost_cny) }}">
+{% endif %}
+<div class="product-grid{% if selection_mode %} product-grid-selection{% endif %}">
 {% for product in products %}
-  <article class="product-card" id="product-{{ product.id }}">
+  <article class="product-card{% if selection_mode %} selection-product-card{% if not product.quick_batch_eligible %} is-ineligible{% endif %}{% endif %}"
+           id="product-{{ product.id }}"{% if selection_mode %} data-selectable-product{% endif %}>
+    {% if selection_mode %}
+    <label class="product-selection-control" for="select-product-{{ product.id }}">
+      <input id="select-product-{{ product.id }}" type="checkbox" name="product_ids"
+             value="{{ product.id }}"{% if not product.quick_batch_eligible %} disabled
+             aria-describedby="selection-reason-{{ product.id }}"{% endif %}>
+      <span class="visually-hidden">选择 {{ product.name }}</span>
+    </label>
+    {% if not product.quick_batch_eligible %}
+    <p class="selection-ineligible-reason" id="selection-reason-{{ product.id }}">
+      <strong>不可选择</strong><span>{{ product.quick_batch_reason }}</span>
+    </p>
+    {% endif %}
+    {% endif %}
     <div class="product-visual">
       {% if product.image_count %}
       <img src="/products/{{ product.id }}/thumbnail" alt="{{ product.name }} 产品图" loading="lazy">
@@ -197,11 +218,13 @@
     <div class="product-body">
       <div class="product-title-row">
         <div><h3>{{ product.name }}</h3><code>ID {{ product.id[:8] }}</code></div>
+        {% if not selection_mode %}
         <a class="icon-button" href="/runs/new?product_id={{ product.id }}" aria-label="用此产品创建视频" title="创建视频">
           <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </a>
+        {% endif %}
       </div>
-      {% if archived_mode %}
+      {% if archived_mode and not selection_mode %}
       <form method="post" action="/products/{{ product.id }}/restore"><button class="button button-secondary" type="submit">恢复产品</button></form>
       {% else %}
       <div class="product-catalog-meta">
@@ -213,6 +236,7 @@
       </div>
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 
+      {% if not selection_mode %}
       <div class="card-actions">
         <form class="progress-form" method="post" action="/products/{{ product.id }}/analyze"
               data-submit-label="正在分析…"
@@ -291,6 +315,7 @@
         </div>
       </details>
       {% endif %}
+      {% endif %}
     </div>
   </article>
 {% else %}
@@ -301,5 +326,18 @@
   </div>
 {% endfor %}
 </div>
+{% if selection_mode %}
+  <footer class="quick-batch-selection-bar" aria-label="批量选择操作">
+    <div class="selection-cost-copy" aria-live="polite">
+      <strong>已选 <span data-selection-count>0</span> 个产品</strong>
+      <span>单条预估 ¥{{ '%.2f' | format(estimated_cost_cny) }} · 总预估 ¥<span data-selection-total>0.00</span></span>
+    </div>
+    <div class="selection-bar-actions">
+      <a class="button button-secondary" href="/products?workspace=1#product-library">取消选择</a>
+      <button class="button button-primary" type="submit" disabled>批量制作视频</button>
+    </div>
+  </footer>
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

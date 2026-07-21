@@ -180,7 +180,7 @@ class QuickBatchService:
             if row is None:
                 issues.append(QuickBatchIssue(product_id, "", "产品不存在"))
                 continue
-            reasons = self._ineligibility_reasons(row)
+            reasons = self.ineligibility_reasons(row)
             if reasons:
                 issues.append(
                     QuickBatchIssue(str(row["id"]), str(row["name"]), "；".join(reasons))
@@ -203,7 +203,9 @@ class QuickBatchService:
         return products
 
     @staticmethod
-    def _ineligibility_reasons(row: sqlite3.Row) -> list[str]:
+    def ineligibility_reasons(
+        row: sqlite3.Row | dict[str, object],
+    ) -> list[str]:
         reasons: list[str] = []
         if row["archived_at"] is not None:
             reasons.append("已归档")
@@ -218,7 +220,7 @@ class QuickBatchService:
         return reasons
 
     @staticmethod
-    def _has_valid_dimensions(row: sqlite3.Row) -> bool:
+    def _has_valid_dimensions(row: sqlite3.Row | dict[str, object]) -> bool:
         try:
             values = (
                 float(row["dimension_length"]),
