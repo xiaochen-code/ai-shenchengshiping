@@ -231,11 +231,15 @@ def root() -> RedirectResponse:
 @router.get("/products", response_class=HTMLResponse)
 def products_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
+    archived_mode = request.query_params.get("archived") == "1"
     return templates.TemplateResponse(
         request,
         "products.html",
         {
-            "products": services.products.list_all(),
+            "products": (
+                services.products.list_archived() if archived_mode else services.products.list_all()
+            ),
+            "archived_mode": archived_mode,
             **cost_context(services.settings),
         },
     )
@@ -677,6 +681,31 @@ async def replace_product_images(
     for relative in obsolete:
         services.store.resolve(relative).unlink(missing_ok=True)
     return RedirectResponse(f"/products?workspace=1#product-{product_id}", status_code=303)
+
+
+@router.post("/products/{product_id}/remove")
+def remove_product(request: Request, product_id: str) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        result = services.products.remove(product_id)
+    except ValueError as error:
+        raise HTTPException(404, "产品不存在") from error
+    for relative in result.obsolete_paths:
+        services.store.resolve(relative).unlink(missing_ok=True)
+    try:
+        services.product_index.delete(product_id)
+    except (OSError, ValueError, TransientProviderError, UnexpectedResponse, ResponseHandlingException):
+        pass
+    return RedirectResponse(f"/products?workspace=1&result={result.mode}", status_code=303)
+
+
+@router.post("/products/{product_id}/restore")
+def restore_product(request: Request, product_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.products.restore(product_id)
+    except ValueError as error:
+        raise HTTPException(404, "归档产品不存在") from error
+    return RedirectResponse("/products?workspace=1&archived=1", status_code=303)
 
 
 @router.post("/products/{product_id}/analyze")

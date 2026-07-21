@@ -182,6 +182,21 @@ def test_replace_images_replaces_whole_set_and_resets_analysis(app_services) -> 
     assert app_services.products.get(product_id)["analysis_status"] == "draft"
 
 
+def test_remove_and_restore_referenced_product_from_web(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Cup", [png()])
+    app_services.runs.create(product_id, app_services.products.snapshot(product_id), "")
+
+    removed = client.post(f"/products/{product_id}/remove", follow_redirects=False)
+    assert removed.status_code == 303
+    assert "result=archived" in removed.headers["location"]
+    assert product_id in {row["id"] for row in app_services.products.list_archived()}
+
+    restored = client.post(f"/products/{product_id}/restore", follow_redirects=False)
+    assert restored.status_code == 303
+    assert product_id in {row["id"] for row in app_services.products.list_all()}
+
+
 def one_row_catalog(sku: str) -> bytes:
     return (
         "SKU,产品名称,系列,品牌,型号,颜色,规格JSON,系列共用卖点,系列禁用声明,别名,图片,产品备注\n"

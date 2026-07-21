@@ -1,8 +1,10 @@
 import json
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from video_director.catalog import CatalogRow, ProductDimensions, normalize_identifier
 from video_director.db import Database
@@ -21,6 +23,12 @@ STAGES = (
     "download_video",
     "validate_media",
 )
+
+
+@dataclass(frozen=True)
+class ProductRemoval:
+    mode: Literal["deleted", "archived"]
+    obsolete_paths: tuple[Path, ...] = ()
 
 
 def now() -> str:
@@ -272,11 +280,11 @@ class ProductRepository:
         key = normalize_identifier(value)
         with self.db.connect() as connection:
             row = connection.execute(
-                "SELECT * FROM products WHERE sku_normalized=?", (key,)
+                "SELECT * FROM products WHERE sku_normalized=? AND archived_at IS NULL", (key,)
             ).fetchone()
             if row is None:
                 row = connection.execute(
-                    "SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=?",
+                    "SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=? AND p.archived_at IS NULL",
                     (key,),
                 ).fetchone()
         return dict(row) if row is not None else None
@@ -288,6 +296,7 @@ class ProductRepository:
                    f.shared_selling_points_json,f.shared_forbidden_claims_json
                    FROM products p JOIN product_families f ON f.id=p.family_id
                    WHERE p.analysis_status='confirmed' AND p.sku_normalized IS NOT NULL
+                     AND p.archived_at IS NULL
                    ORDER BY p.id"""
             ).fetchall()
             result: list[dict[str, object]] = []
@@ -392,6 +401,7 @@ class ProductRepository:
                    COUNT(i.id) AS image_count FROM products p
                    LEFT JOIN product_families f ON f.id=p.family_id
                    LEFT JOIN product_images i ON i.product_id=p.id
+                   WHERE p.archived_at IS NULL
                    GROUP BY p.id ORDER BY p.updated_at DESC"""
             ).fetchall()
         return [dict(row) for row in rows]
@@ -400,9 +410,68 @@ class ProductRepository:
         with self.db.connect() as connection:
             rows = connection.execute(
                 """SELECT * FROM products WHERE analysis_status='confirmed'
+                   AND archived_at IS NULL
                    ORDER BY updated_at DESC"""
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_archived(self) -> list[dict[str, object]]:
+        with self.db.connect() as connection:
+            rows = connection.execute(
+                """SELECT p.*,f.name AS family_name,f.brand AS family_brand,
+                   COUNT(i.id) AS image_count FROM products p
+                   LEFT JOIN product_families f ON f.id=p.family_id
+                   LEFT JOIN product_images i ON i.product_id=p.id
+                   WHERE p.archived_at IS NOT NULL
+                   GROUP BY p.id ORDER BY p.archived_at DESC"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def remove(self, product_id: str) -> ProductRemoval:
+        with self.db.transaction() as connection:
+            product = connection.execute(
+                "SELECT family_id FROM products WHERE id=?", (product_id,)
+            ).fetchone()
+            if product is None:
+                raise ValueError("product not found")
+            referenced = any(
+                connection.execute(query, (product_id,)).fetchone() is not None
+                for query in (
+                    "SELECT 1 FROM runs WHERE product_id=? LIMIT 1",
+                    "SELECT 1 FROM batch_items WHERE product_id=? LIMIT 1",
+                )
+            )
+            if referenced:
+                connection.execute(
+                    "UPDATE products SET archived_at=COALESCE(archived_at,?),index_status='pending' WHERE id=?",
+                    (now(), product_id),
+                )
+                return ProductRemoval("archived")
+            paths = tuple(
+                Path(str(row["relative_path"]))
+                for row in connection.execute(
+                    "SELECT relative_path FROM product_images WHERE product_id=?", (product_id,)
+                ).fetchall()
+            )
+            connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
+            connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+            connection.execute("DELETE FROM products WHERE id=?", (product_id,))
+            connection.execute(
+                "DELETE FROM product_families WHERE id=? AND NOT EXISTS "
+                "(SELECT 1 FROM products WHERE family_id=?)",
+                (product["family_id"], product["family_id"]),
+            )
+        return ProductRemoval("deleted", paths)
+
+    def restore(self, product_id: str) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE products SET archived_at=NULL,index_status='pending',updated_at=? "
+                "WHERE id=? AND archived_at IS NOT NULL",
+                (now(), product_id),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("archived product not found")
 
     def get(self, product_id: str) -> dict[str, object]:
         with self.db.connect() as connection:

@@ -7,7 +7,7 @@ from video_director.catalog import ProductDimensions
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.models import ProductAnalysis
-from video_director.repos import ProductRepository
+from video_director.repos import ProductRepository, RunRepository
 from video_director.storage import ArtifactStore
 
 
@@ -155,3 +155,32 @@ def test_confirmed_catalog_product_snapshot_locks_variant_identity(
     assert snapshot["variant_attributes"] == {"voltage": "220V"}
     assert snapshot["family"]["name"] == "Pink Dryer"
     assert snapshot["family"]["shared_selling_points"] == ["easy to carry"]
+
+
+def test_remove_unused_product_deletes_it(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    products = ProductRepository(db, tmp_path)
+    product_id = products.create("Cup", "", sku="DELETE-1", family_name="Cup")
+    result = products.remove(product_id)
+    assert result.mode == "deleted"
+    with pytest.raises(ValueError, match="product not found"):
+        products.get(product_id)
+
+
+def test_remove_referenced_product_archives_and_restore_recovers(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    products = ProductRepository(db, tmp_path)
+    product_id = products.create("Cup", "", sku="ARCHIVE-1", family_name="Cup")
+    products.set_dimensions(product_id, ProductDimensions(length=25, width=8, height=10, unit="cm"))
+    products.save_analysis(product_id, analysis())
+    products.confirm(product_id)
+    RunRepository(db).create(product_id, products.snapshot(product_id), "")
+
+    assert products.remove(product_id).mode == "archived"
+    assert product_id not in {row["id"] for row in products.list_all()}
+    assert product_id in {row["id"] for row in products.list_archived()}
+
+    products.restore(product_id)
+    assert product_id in {row["id"] for row in products.list_all()}

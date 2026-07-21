@@ -177,6 +177,7 @@
 
 <section class="section-heading" id="product-library">
   <div><h2>已有产品</h2><p>先完成 AI 分析和人工确认，再开始视频生成。</p></div>
+  <a class="button button-secondary" href="/products?workspace=1{% if not archived_mode %}&archived=1{% endif %}">{{ '返回产品库' if archived_mode else '查看已归档产品' }}</a>
   <span>{{ products | length }} 个资产</span>
 </section>
 
@@ -200,6 +201,9 @@
           <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </a>
       </div>
+      {% if archived_mode %}
+      <form method="post" action="/products/{{ product.id }}/restore"><button class="button button-secondary" type="submit">恢复产品</button></form>
+      {% else %}
       <div class="product-catalog-meta">
         <span class="sku-chip">{{ product.sku or '待补 SKU' }}</span>
         <span>{{ product.family_name or product.name }}</span>
@@ -255,6 +259,10 @@
         <div class="mini-empty">点击“AI 分析”后，结构化产品资料会显示在这里。</div>
         {% endif %}
       </details>
+      <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('移除后：有历史任务的产品将归档，无历史记录的产品将彻底删除。是否继续？')">
+        <button class="button button-danger" type="submit">移除产品</button>
+      </form>
+      {% endif %}
     </div>
   </article>
 {% else %}
