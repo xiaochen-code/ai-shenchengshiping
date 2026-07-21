@@ -13,6 +13,18 @@ def quick_batch_counts(services) -> tuple[int, int]:
     return int(batches), int(runs)
 
 
+def test_file_batch_page_is_preserved_as_advanced_import(local_system):
+    client = TestClient(create_app(local_system.services))
+
+    page = client.get("/batches/new")
+    products = client.get("/products?workspace=1")
+
+    assert page.status_code == 200
+    assert "高级文件导入" in page.text
+    assert "CSV" in page.text and "XLSX" in page.text and "DOCX" in page.text
+    assert "/batches/new" in products.text
+
+
 def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     product_id = local_system.create_confirmed_product()
     services = local_system.services
