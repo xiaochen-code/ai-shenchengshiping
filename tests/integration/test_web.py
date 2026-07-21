@@ -261,9 +261,13 @@ def test_product_library_selection_mode_marks_eligible_and_ineligible_products(
 def test_product_library_selection_assets_are_served(app_services) -> None:
     client = TestClient(create_app(app_services))
 
+    page = client.get("/products?workspace=1&select=1").text
     css = client.get("/static/app.css").text
     javascript = client.get("/static/app.js").text
 
+    assert 'class="quick-batch-selection-form"' in page
+    assert css.count(".landing-page > .quick-batch-selection-form") == 2
+    assert ".quick-batch-selection-form > .product-grid" in css
     for selector in (
         ".selection-product-card",
         ".product-selection-control",
