@@ -2,10 +2,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from video_director.catalog import ProductDimensions
+
 
 class ProductAnalysis(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    dimensions: ProductDimensions
+    scale_constraints: list[str] = Field(min_length=1)
     category: str = Field(min_length=1)
     use_cases: list[str] = Field(min_length=1)
     shape_and_structure: list[str] = Field(min_length=1)
@@ -52,6 +56,7 @@ class CreativePlan(BaseModel):
             raise ValueError("shot outline numbers must be 1 through 8")
         return self
 
+
 class Shot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,7 +85,6 @@ class StoryboardDraft(BaseModel):
 
 
 class Storyboard(StoryboardDraft):
-
     @model_validator(mode="after")
     def validate_story(self) -> "Storyboard":
         ordered = sorted(self.shots, key=lambda shot: shot.number)

@@ -74,7 +74,15 @@ class ProductRepository:
             )
         return product_id
 
-    def _upsert_family(self, connection: sqlite3.Connection, name: str, brand: str, selling_points: list[str], forbidden_claims: list[str], timestamp: str) -> str:
+    def _upsert_family(
+        self,
+        connection: sqlite3.Connection,
+        name: str,
+        brand: str,
+        selling_points: list[str],
+        forbidden_claims: list[str],
+        timestamp: str,
+    ) -> str:
         name_normalized = " ".join(name.strip().upper().split())
         brand_normalized = " ".join(brand.strip().upper().split())
         existing = connection.execute(
@@ -112,27 +120,50 @@ class ProductRepository:
         family_id = str(uuid.uuid4())
         connection.execute(
             "INSERT INTO product_families(id,name,name_normalized,brand,brand_normalized,shared_selling_points_json,shared_forbidden_claims_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            (family_id, name, name_normalized, brand, brand_normalized, selling_json, forbidden_json, timestamp, timestamp),
+            (
+                family_id,
+                name,
+                name_normalized,
+                brand,
+                brand_normalized,
+                selling_json,
+                forbidden_json,
+                timestamp,
+                timestamp,
+            ),
         )
         return family_id
 
-    def _replace_aliases(self, connection: sqlite3.Connection, product_id: str, aliases: list[str]) -> None:
-        normalized = list(dict.fromkeys((alias.strip(), normalize_identifier(alias)) for alias in aliases if alias.strip()))
+    def _replace_aliases(
+        self, connection: sqlite3.Connection, product_id: str, aliases: list[str]
+    ) -> None:
+        normalized = list(
+            dict.fromkeys(
+                (alias.strip(), normalize_identifier(alias)) for alias in aliases if alias.strip()
+            )
+        )
         for alias, key in normalized:
-            sku_owner = connection.execute("SELECT id FROM products WHERE sku_normalized=?", (key,)).fetchone()
+            sku_owner = connection.execute(
+                "SELECT id FROM products WHERE sku_normalized=?", (key,)
+            ).fetchone()
             if sku_owner is not None and sku_owner["id"] != product_id:
                 raise ValueError(f"identifier already belongs to another product: {alias}")
-            owner = connection.execute("SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)).fetchone()
+            owner = connection.execute(
+                "SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)
+            ).fetchone()
             if owner is not None and owner["product_id"] != product_id:
                 raise ValueError(f"alias already belongs to another product: {alias}")
         connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
         for alias, key in normalized:
-            connection.execute("INSERT INTO product_aliases(id,product_id,alias,alias_normalized,created_at) VALUES(?,?,?,?,?)", (str(uuid.uuid4()), product_id, alias, key, now()))
-        connection.execute(
-            "UPDATE products SET index_status='pending' WHERE id=?", (product_id,)
-        )
+            connection.execute(
+                "INSERT INTO product_aliases(id,product_id,alias,alias_normalized,created_at) VALUES(?,?,?,?,?)",
+                (str(uuid.uuid4()), product_id, alias, key, now()),
+            )
+        connection.execute("UPDATE products SET index_status='pending' WHERE id=?", (product_id,))
 
-    def upsert_catalog_product(self, row: CatalogRow, *, update_existing: bool = True) -> tuple[str, bool]:
+    def upsert_catalog_product(
+        self, row: CatalogRow, *, update_existing: bool = True
+    ) -> tuple[str, bool]:
         key = normalize_identifier(row.sku)
         timestamp = now()
         with self.db.transaction() as connection:
@@ -141,16 +172,42 @@ class ProductRepository:
                    variant_attributes_json FROM products WHERE sku_normalized=?""",
                 (key,),
             ).fetchone()
-            alias_owner = connection.execute("SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)).fetchone()
-            if alias_owner is not None and (existing is None or alias_owner["product_id"] != existing["id"]):
+            alias_owner = connection.execute(
+                "SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)
+            ).fetchone()
+            if alias_owner is not None and (
+                existing is None or alias_owner["product_id"] != existing["id"]
+            ):
                 raise ValueError(f"identifier already belongs to another product: {row.sku}")
             if existing is not None and not update_existing:
                 raise ValueError(f"SKU already exists: {row.sku}")
-            family_id = self._upsert_family(connection, row.family_name, row.brand, row.family_selling_points, row.family_forbidden_claims, timestamp)
+            family_id = self._upsert_family(
+                connection,
+                row.family_name,
+                row.brand,
+                row.family_selling_points,
+                row.family_forbidden_claims,
+                timestamp,
+            )
             attributes = json.dumps(row.variant_attributes, ensure_ascii=False, sort_keys=True)
             if existing is None:
                 product_id = str(uuid.uuid4())
-                connection.execute("INSERT INTO products(id,family_id,name,sku,sku_normalized,model_number,color,variant_attributes_json,user_notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (product_id, family_id, row.product_name, row.sku, key, row.model_number, row.color, attributes, row.user_notes, timestamp, timestamp))
+                connection.execute(
+                    "INSERT INTO products(id,family_id,name,sku,sku_normalized,model_number,color,variant_attributes_json,user_notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        product_id,
+                        family_id,
+                        row.product_name,
+                        row.sku,
+                        key,
+                        row.model_number,
+                        row.color,
+                        attributes,
+                        row.user_notes,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
                 created = True
             else:
                 product_id = str(existing["id"])
@@ -195,16 +252,24 @@ class ProductRepository:
 
     def replace_aliases(self, product_id: str, aliases: list[str]) -> None:
         with self.db.transaction() as connection:
-            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
+            if (
+                connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone()
+                is None
+            ):
                 raise ValueError("product not found")
             self._replace_aliases(connection, product_id, aliases)
 
     def find_by_identifier(self, value: str) -> dict[str, object] | None:
         key = normalize_identifier(value)
         with self.db.connect() as connection:
-            row = connection.execute("SELECT * FROM products WHERE sku_normalized=?", (key,)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM products WHERE sku_normalized=?", (key,)
+            ).fetchone()
             if row is None:
-                row = connection.execute("SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=?", (key,)).fetchone()
+                row = connection.execute(
+                    "SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=?",
+                    (key,),
+                ).fetchone()
         return dict(row) if row is not None else None
 
     def index_records(self) -> list[dict[str, object]]:
@@ -365,6 +430,20 @@ class ProductRepository:
             raise ValueError("product not found")
 
     def confirm(self, product_id: str, analysis: ProductAnalysis | None = None) -> None:
+        product = self.get(product_id)
+        if not self.has_dimensions(product_id):
+            raise ValueError("请先填写产品长、宽、高和单位")
+        dimensions = ProductDimensions(
+            length=product["dimension_length"],
+            width=product["dimension_width"],
+            height=product["dimension_height"],
+            unit=product["dimension_unit"],
+        )
+        candidate = analysis
+        if candidate is None and product["analysis_json"]:
+            candidate = ProductAnalysis.model_validate_json(str(product["analysis_json"]))
+        if candidate is not None and candidate.dimensions != dimensions:
+            raise ValueError("产品分析尺寸与用户填写不一致")
         if analysis is not None:
             self.save_analysis(product_id, analysis)
         with self.db.transaction() as connection:
@@ -389,13 +468,16 @@ class ProductRepository:
         connection: sqlite3.Connection,
         product_id: str,
     ) -> dict[str, object]:
-        product = connection.execute(
-            "SELECT * FROM products WHERE id=?", (product_id,)
-        ).fetchone()
+        product = connection.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
         if product is None:
             raise ValueError("product not found")
         if product["analysis_status"] != "confirmed":
             raise ValueError("product is not confirmed")
+        if not all(
+            product[key] is not None
+            for key in ("dimension_length", "dimension_width", "dimension_height", "dimension_unit")
+        ):
+            raise ValueError("请先填写产品长、宽、高和单位")
         family = connection.execute(
             "SELECT * FROM product_families WHERE id=?", (product["family_id"],)
         ).fetchone()
@@ -417,6 +499,12 @@ class ProductRepository:
             },
             "user_notes": product["user_notes"],
             "analysis": json.loads(str(product["analysis_json"])),
+            "dimensions": {
+                "length": product["dimension_length"],
+                "width": product["dimension_width"],
+                "height": product["dimension_height"],
+                "unit": product["dimension_unit"],
+            },
             "confirmed_at": product["confirmed_at"],
         }
 

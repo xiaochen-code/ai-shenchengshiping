@@ -42,9 +42,7 @@ def test_catalog_upsert_is_idempotent_and_snapshot_contains_sku(
 ) -> None:
     products = repository(tmp_path)
     product_id, created = products.upsert_catalog_product(row())
-    second_id, second_created = products.upsert_catalog_product(
-        row(color="Rose Pink")
-    )
+    second_id, second_created = products.upsert_catalog_product(row(color="Rose Pink"))
     product = products.get(product_id)
 
     assert created is True
@@ -57,9 +55,7 @@ def test_catalog_upsert_is_idempotent_and_snapshot_contains_sku(
 def test_alias_cannot_point_to_two_products(tmp_path: Path) -> None:
     products = repository(tmp_path)
     first, _ = products.upsert_catalog_product(row())
-    second, _ = products.upsert_catalog_product(
-        row(sku="HD-RED-01", color="Red", aliases=[])
-    )
+    second, _ = products.upsert_catalog_product(row(sku="HD-RED-01", color="Red", aliases=[]))
     products.replace_aliases(first, ["DRYER-ONE"])
     with pytest.raises(ValueError, match="alias already belongs"):
         products.replace_aliases(second, ["DRYER ONE"])
@@ -68,9 +64,7 @@ def test_alias_cannot_point_to_two_products(tmp_path: Path) -> None:
 def test_alias_and_sku_share_one_identifier_namespace(tmp_path: Path) -> None:
     products = repository(tmp_path)
     first, _ = products.upsert_catalog_product(row())
-    second, _ = products.upsert_catalog_product(
-        row(sku="HD-RED-01", color="Red", aliases=[])
-    )
+    second, _ = products.upsert_catalog_product(row(sku="HD-RED-01", color="Red", aliases=[]))
     with pytest.raises(ValueError, match="identifier already belongs"):
         products.replace_aliases(second, ["HD-PINK-01"])
     with pytest.raises(ValueError, match="identifier already belongs"):
@@ -83,7 +77,8 @@ def test_confirmed_snapshot_contains_variant_and_family_identity(tmp_path: Path)
     with products.db.transaction() as connection:
         connection.execute(
             "UPDATE products SET analysis_json='{}',analysis_status='confirmed',"
-            "confirmed_at='now' WHERE id=?",
+            "confirmed_at='now',dimension_length=25,dimension_width=8,"
+            "dimension_height=10,dimension_unit='cm' WHERE id=?",
             (product_id,),
         )
 

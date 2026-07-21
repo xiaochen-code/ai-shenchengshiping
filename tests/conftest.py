@@ -7,6 +7,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from video_director.config import Settings
+from video_director.catalog import ProductDimensions
 from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
 from video_director.providers.seedance import SeedanceTask
 from video_director.web import build_services
@@ -22,6 +23,8 @@ def png() -> bytes:
 
 def product_analysis() -> ProductAnalysis:
     return ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["人物手持时保持约25厘米长度的真实比例"],
         category="drinkware",
         use_cases=["hydration"],
         shape_and_structure=["tall body"],
@@ -174,6 +177,9 @@ class LocalSystem:
                 stored.sha256,
                 index,
             )
+        self.services.products.set_dimensions(
+            product_id, ProductDimensions(length=25, width=8, height=10, unit="cm")
+        )
         self.services.products.save_analysis(product_id, product_analysis())
         self.services.products.confirm(product_id)
         return product_id

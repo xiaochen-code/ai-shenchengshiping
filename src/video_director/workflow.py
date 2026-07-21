@@ -176,6 +176,8 @@ class StageHandlers:
                     f"产品词：{snapshot['name']}",
                     "已确认产品事实："
                     + json.dumps(snapshot["analysis"], ensure_ascii=False, separators=(",", ":")),
+                    "产品尺寸（权威事实）："
+                    + json.dumps(snapshot["dimensions"], ensure_ascii=False, separators=(",", ":")),
                     f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
                 ]
             ),
@@ -231,7 +233,18 @@ class StageHandlers:
         storyboard = self.openai.structured(
             Storyboard,
             STORYBOARD_INSTRUCTIONS,
-            plan.read_text(encoding="utf-8"),
+            "\n".join(
+                [
+                    plan.read_text(encoding="utf-8"),
+                    "产品尺寸（权威事实）："
+                    + json.dumps(
+                        json.loads(
+                            self._path(run_id, "input-snapshot.json").read_text(encoding="utf-8")
+                        )["dimensions"],
+                        ensure_ascii=False,
+                    ),
+                ]
+            ),
             [board],
         )
         self._write(

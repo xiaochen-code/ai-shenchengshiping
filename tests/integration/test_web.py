@@ -7,6 +7,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from video_director.config import Settings
+from video_director.catalog import ProductDimensions
 from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
 from video_director.web import build_services, create_app
 
@@ -21,6 +22,8 @@ class FakeOpenAI:
     def structured(self, schema_type, instructions, text, image_paths):
         if schema_type is ProductAnalysis:
             return ProductAnalysis(
+                dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+                scale_constraints=["人物手持时保持约25厘米长度的真实比例"],
                 category="drinkware",
                 use_cases=["hydration"],
                 shape_and_structure=["tall body"],
@@ -77,12 +80,10 @@ class FakeOpenAI:
                     sound="city ambience",
                     selling_point="easy to carry" if number >= 3 else "problem hook",
                     transition="match cut",
-                    asset_aliases=(
-                        ["@画板", "@参考产品图"] if number >= 3 else ["@画板"]
-                    ),
+                    asset_aliases=(["@画板", "@参考产品图"] if number >= 3 else ["@画板"]),
                 )
                 for number in range(1, 9)
-            ]
+            ],
         )
 
     def generate_board(self, prompt, image_paths):
@@ -117,6 +118,9 @@ def app_services(tmp_path: Path):
             services.products.add_image(
                 product_id, relative, "image/png", 64, 64, stored.size_bytes, stored.sha256, index
             )
+        services.products.set_dimensions(
+            product_id, ProductDimensions(length=25, width=8, height=10, unit="cm")
+        )
         services.products.save_analysis(
             product_id, FakeOpenAI().structured(ProductAnalysis, "", "", [])
         )
@@ -252,7 +256,7 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert new_run.status_code == 200
     assert 'class="cosmic-shell"' in new_run.text
     assert 'class="cosmic-nav"' in new_run.text
-    assert 'data-product-picker' in new_run.text
+    assert "data-product-picker" in new_run.text
     assert f'src="/products/{product_id}/thumbnail"' in new_run.text
     assert 'placeholder="搜索产品名或 SKU"' in new_run.text
     assert 'data-submit-label="正在生成…"' in new_run.text

@@ -22,6 +22,8 @@ def settings(tmp_path: Path) -> Settings:
 
 def analysis() -> ProductAnalysis:
     return ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["人物手持时保持约25厘米长度的真实比例"],
         category="drinkware",
         use_cases=["daily hydration"],
         shape_and_structure=["tall body"],
@@ -118,6 +120,7 @@ def test_only_confirmed_product_returns_snapshot(tmp_path: Path) -> None:
     product_id = products.create("Travel cup", "No capacity claim")
     with pytest.raises(ValueError, match="not confirmed"):
         products.snapshot(product_id)
+    products.set_dimensions(product_id, ProductDimensions(length=25, width=8, height=10, unit="cm"))
     products.save_analysis(product_id, analysis())
     products.confirm(product_id)
     assert products.snapshot(product_id)["analysis"]["forbidden_claims"] == [
@@ -141,6 +144,7 @@ def test_confirmed_catalog_product_snapshot_locks_variant_identity(
         variant_attributes={"voltage": "220V"},
         family_selling_points=["easy to carry"],
     )
+    products.set_dimensions(product_id, ProductDimensions(length=25, width=8, height=10, unit="cm"))
     products.save_analysis(product_id, analysis())
     products.confirm(product_id)
 

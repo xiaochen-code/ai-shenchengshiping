@@ -54,10 +54,12 @@ def _compact(value: str, limit: int) -> str:
 
 
 def compile_board_prompt(plan: CreativePlan, product: ProductAnalysis) -> str:
+    dimensions = product.dimensions
     lines = [
         "【任务】根据输入的产品原图，生成一张16:9电影级画板/分镜脚本板/影视项目提案板。",
         "【重要】这不是普通海报，也不是单张产品图，而是一张完整、专业、真实可拍的画板。",
         f"【产品外观锁定】输入的产品原图是唯一外观依据。{product.appearance_lock}",
+        f"【产品尺寸与比例】{dimensions.length:g}×{dimensions.width:g}×{dimensions.height:g}{dimensions.unit}；{'；'.join(product.scale_constraints)}",
         "不得改色、改形、改变结构比例、材质、包装、部件数量、品牌标识或可见文字；不得用相似产品替代。",
         "【市场与语言】目标国家：马来西亚。所有说明文字使用中文；人物对白使用马来西亚马来语。",
         f"【前三秒钩子】{plan.hook}",
@@ -125,6 +127,7 @@ def _render_seedance_prompt(
     lines = [
         f"创意偏好：{_compact(creative_request, limits['creative'])}",
         f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
+        f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
     ]
     if product.forbidden_claims:
         lines.append(
