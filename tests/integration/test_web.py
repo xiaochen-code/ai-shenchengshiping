@@ -266,6 +266,11 @@ def test_product_library_selection_assets_are_served(app_services) -> None:
     javascript = client.get("/static/app.js").text
 
     assert 'class="quick-batch-selection-form"' in page
+    selection_bar = page.split('class="quick-batch-selection-bar"', 1)[1].split(
+        "</footer>", 1
+    )[0]
+    submit_button = selection_bar.split('type="submit"', 1)[1].split(">", 1)[0]
+    assert " disabled" not in submit_button
     assert css.count(".landing-page > .quick-batch-selection-form") == 2
     assert ".quick-batch-selection-form > .product-grid" in css
     for selector in (
@@ -277,6 +282,9 @@ def test_product_library_selection_assets_are_served(app_services) -> None:
         assert selector in css
     assert "[data-quick-batch-selection]" in javascript
     assert "data-selection-total" in javascript
+    assert "submit.disabled = selected === 0;" in javascript
+    assert 'box.addEventListener("change", refresh)' in javascript
+    assert "refresh();" in javascript
 
 
 def one_row_catalog(sku: str) -> bytes:
