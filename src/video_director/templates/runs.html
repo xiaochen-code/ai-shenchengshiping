@@ -54,7 +54,7 @@
           <td><span class="status-badge status-{{ run.status }}">{{ status_labels.get(run.status, run.status) }}</span></td>
           <td><span class="stage-name">{{ stage_labels.get(run.current_stage, run.current_stage) }}</span></td>
           <td><div class="progress-cell"><div class="progress-track"><span style="width: {{ run.progress }}%"></span></div><small>{{ run.progress }}%</small></div></td>
-          <td><time>{{ run.created_at[:16] | replace('T', ' ') }}</time></td>
+          <td><time>{{ run.created_at_display }}</time></td>
           <td><a class="icon-button" href="/runs/{{ run.id }}" aria-label="查看任务"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></td>
         </tr>
       {% endfor %}

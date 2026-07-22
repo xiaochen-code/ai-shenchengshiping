@@ -241,6 +241,22 @@ def test_user_handbook_is_available_as_a_closable_global_dialog(app_services) ->
         assert "第一次使用，照着这 6 步做" in page
 
 
+def test_run_pages_display_creation_time_in_beijing_timezone(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Time Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
+    with app_services.db.transaction() as connection:
+        connection.execute(
+            "UPDATE runs SET created_at='2026-07-22T18:30:00+00:00' WHERE id=?",
+            (run_id,),
+        )
+
+    assert "2026-07-23 02:30" in client.get("/runs").text
+    assert "2026-07-23 02:30" in client.get(f"/runs/{run_id}").text
+
+
 def test_create_product_accepts_round_dimensions(app_services) -> None:
     client = TestClient(create_app(app_services))
     response = client.post(

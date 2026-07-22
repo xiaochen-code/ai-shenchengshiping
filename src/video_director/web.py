@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 import csv
+from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
+from zoneinfo import ZoneInfo
 
 import httpx
 from qdrant_client import QdrantClient
@@ -59,6 +61,7 @@ from video_director.workflow import StageHandlers, Worker
 ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=ROOT / "templates")
 router = APIRouter()
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 XLSX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
@@ -67,6 +70,13 @@ OPTIONAL_HEADSCARF_WOMAN_PROMPT = (
     "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
     "真人电商广告摄影风格。"
 )
+
+
+def format_beijing_time(value: object) -> str:
+    parsed = datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M")
 
 STAGE_LABELS = {
     "prepare_input": "固化产品输入",
@@ -1189,6 +1199,7 @@ def runs_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
     runs = services.runs.list_recent()
     for run in runs:
+        run["created_at_display"] = format_beijing_time(run["created_at"])
         stages = services.runs.list_stages(str(run["id"]))
         succeeded = sum(stage["status"] == "succeeded" for stage in stages)
         run["progress"] = round(succeeded / len(STAGES) * 100)
@@ -1210,6 +1221,7 @@ def run_page(request: Request, run_id: str) -> HTMLResponse:
         run = services.runs.get(run_id)
     except ValueError as error:
         raise HTTPException(404, "任务不存在") from error
+    run["created_at_display"] = format_beijing_time(run["created_at"])
     stages = services.runs.list_stages(run_id)
     succeeded = sum(stage["status"] == "succeeded" for stage in stages)
     progress = round(succeeded / len(STAGES) * 100)
