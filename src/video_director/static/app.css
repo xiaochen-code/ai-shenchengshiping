@@ -93,6 +93,10 @@ svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-
 .button-ghost { border-color: var(--border); color: var(--muted); background: rgba(255,255,255,.75); box-shadow: var(--shadow-sm); }
 .button-success { color: #fff; background: var(--success); }
 .button-danger { color: #fff; background: var(--danger); }
+.run-stop-alert { align-items: center; }
+.run-stop-alert form { margin-left: auto; flex: 0 0 auto; }
+.stopped-card .waiting-orbit { color: var(--muted); background: var(--surface-soft); }
+.stage-cancelled { opacity: .66; }
 .button-large { min-height: 50px; padding: .85rem 1.2rem; font-size: .9rem; }
 .button-full { width: 100%; }
 .button:disabled { cursor: wait; opacity: .75; transform: none; box-shadow: none; }

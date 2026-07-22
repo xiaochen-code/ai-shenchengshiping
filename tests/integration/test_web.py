@@ -583,3 +583,63 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert app_js.status_code == 200
     assert "window.confirm" not in app_js.text
     assert "data-submit-label" in app_js.text
+
+
+def test_active_run_can_be_stopped_from_detail_page(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Stop Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id,
+        app_services.products.snapshot(product_id),
+        "",
+    )
+
+    page = client.get(f"/runs/{run_id}")
+    assert f'action="/runs/{run_id}/cancel"' in page.text
+    assert "停止生成" in page.text
+    assert "已提交到 Seedance 的任务可能仍继续运行和计费" in page.text
+
+    response = client.post(f"/runs/{run_id}/cancel", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/runs/{run_id}"
+    assert app_services.runs.get(run_id)["status"] == "cancelled"
+    assert {stage["status"] for stage in app_services.runs.list_stages(run_id)} == {
+        "cancelled"
+    }
+
+
+def test_cancelled_run_page_stops_refreshing_and_shows_stopped_state(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Stopped Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id,
+        app_services.products.snapshot(product_id),
+        "",
+    )
+    app_services.runs.cancel(run_id)
+
+    page = client.get(f"/runs/{run_id}")
+
+    assert page.status_code == 200
+    assert "已停止" in page.text
+    assert 'http-equiv="refresh"' not in page.text
+    assert f'action="/runs/{run_id}/cancel"' not in page.text
+    assert "本地生成链路已停止" in page.text
+    assert "平台侧可能仍继续运行和计费" in page.text
+
+
+def test_terminal_run_cancel_route_returns_conflict(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Done Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id,
+        app_services.products.snapshot(product_id),
+        "",
+    )
+    with app_services.db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='failed' WHERE id=?", (run_id,))
+
+    response = client.post(f"/runs/{run_id}/cancel")
+
+    assert response.status_code == 409

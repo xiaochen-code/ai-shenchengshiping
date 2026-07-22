@@ -102,6 +102,7 @@ STATUS_LABELS = {
     "completed_with_warnings": "完成但有提醒",
     "failed": "执行失败",
     "submission_unknown": "提交状态未知",
+    "cancelled": "已停止",
 }
 
 
@@ -1254,6 +1255,15 @@ def retry_run(request: Request, run_id: str) -> RedirectResponse:
         request.app.state.services.runs.manual_retry(run_id)
     except ValueError as error:
         raise HTTPException(409, "该任务不能安全重试") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.cancel(run_id)
+    except ValueError as error:
+        raise HTTPException(409, "该任务不能停止") from error
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
