@@ -192,6 +192,9 @@ def test_board_prompt_contains_required_chinese_modules() -> None:
         "人物对白使用马来西亚马来语",
     ):
         assert phrase in prompt
+    assert "真人写实商业广告人物设定" in prompt
+    assert "卡通人物参考图" not in prompt
+    assert "动画风格" not in prompt
 
 
 def test_character_and_scene_snapshots_are_explicit_in_board_and_video_prompts() -> None:

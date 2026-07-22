@@ -379,6 +379,11 @@ def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> 
     )
 
     assert 'name="character_prompt"' in page.text
+    assert 'name="character_prompt" list="character-presets"' in page.text
+    assert "30至40岁的虚构马来西亚穆斯林成年女性" in page.text
+    assert "真人电商广告摄影质感" in page.text
+    assert "禁止卡通" in page.text
+    assert "穆斯林卡通女性" not in page.text
     assert 'name="fixed_scene_prompt"' in page.text
     run = app_services.runs.get(response.headers["location"].rsplit("/", 1)[-1])
     assert run["character_prompt"] == "穆斯林卡通女性"

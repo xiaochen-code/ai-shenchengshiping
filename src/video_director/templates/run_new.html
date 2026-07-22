@@ -75,7 +75,7 @@
         <span>人物 <small>可选，留空由系统自动设计</small></span>
         <input name="character_prompt" list="character-presets" placeholder="输入人物，或选择历史人物">
         <datalist id="character-presets">
-          <option value="成年穆斯林卡通女性，佩戴素色端庄头巾，现代简洁长袖服装，亲切自然，东南亚电商动画风格，人物动作自然，服装完整，不突出宗教仪式或刻板印象。">穆斯林卡通女性</option>
+          <option value="{{ optional_muslim_woman_prompt }}">穆斯林成年女性（真人）</option>
           {% for preset in character_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
         </datalist>
       </label>
