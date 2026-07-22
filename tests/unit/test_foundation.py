@@ -184,3 +184,51 @@ def test_remove_referenced_product_archives_and_restore_recovers(tmp_path: Path)
 
     products.restore(product_id)
     assert product_id in {row["id"] for row in products.list_all()}
+
+
+def test_cancel_marks_run_and_unfinished_stages_cancelled(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    product_id = ProductRepository(db).create("Cup", "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, {}, "")
+
+    runs.cancel(run_id)
+
+    assert runs.get(run_id)["status"] == "cancelled"
+    assert {stage["status"] for stage in runs.list_stages(run_id)} == {"cancelled"}
+
+
+def test_stage_completion_after_cancel_does_not_advance(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    product_id = ProductRepository(db).create("Cup", "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, {}, "")
+    with db.transaction() as connection:
+        connection.execute(
+            "UPDATE stages SET status='running' WHERE run_id=? AND stage_name='prepare_input'",
+            (run_id,),
+        )
+        connection.execute("UPDATE runs SET status='running' WHERE id=?", (run_id,))
+
+    runs.cancel(run_id)
+    runs.complete_stage(run_id, "prepare_input")
+
+    stages = {stage["stage_name"]: stage["status"] for stage in runs.list_stages(run_id)}
+    assert stages["prepare_input"] == "cancelled"
+    assert stages["generate_creative_plan"] == "cancelled"
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "submission_unknown", "cancelled"])
+def test_terminal_run_cannot_be_cancelled(tmp_path: Path, status: str) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    product_id = ProductRepository(db).create("Cup", "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, {}, "")
+    with db.transaction() as connection:
+        connection.execute("UPDATE runs SET status=? WHERE id=?", (status, run_id))
+
+    with pytest.raises(ValueError, match="cannot be cancelled"):
+        runs.cancel(run_id)

@@ -822,6 +822,8 @@ class RunRepository:
             run = connection.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
             if run is None:
                 raise ValueError("run not found")
+            if run["status"] == "cancelled":
+                return
             connection.execute(
                 """UPDATE stages SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL
                    WHERE run_id=? AND stage_name=?""",
@@ -841,6 +843,28 @@ class RunRepository:
                 (run_id, next_stage),
             )
             connection.execute("UPDATE runs SET current_stage=? WHERE id=?", (next_stage, run_id))
+
+    def cancel(self, run_id: str) -> None:
+        timestamp = now()
+        with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] not in {"queued", "waiting", "running"}:
+                raise ValueError("run cannot be cancelled")
+            connection.execute(
+                """UPDATE runs SET status='cancelled',error_code=NULL,error_message=NULL,
+                   completed_at=? WHERE id=?""",
+                (timestamp, run_id),
+            )
+            connection.execute(
+                """UPDATE stages SET status='cancelled',not_before_at=NULL,
+                   lease_owner=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL
+                   WHERE run_id=? AND status IN ('pending','waiting','running')""",
+                (run_id,),
+            )
 
     def pending_stage_names(self, run_id: str) -> list[str]:
         with self.db.connect() as connection:
