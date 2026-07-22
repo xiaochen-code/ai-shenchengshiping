@@ -353,3 +353,24 @@ document.querySelectorAll("[data-dimension-profile]").forEach((container) => {
   });
   refresh();
 });
+
+const handbookDialog = document.querySelector("#user-handbook-dialog");
+const closeHandbook = () => {
+  if (handbookDialog?.open) handbookDialog.close();
+};
+
+document.querySelectorAll("[data-handbook-open]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!handbookDialog) return;
+    if (typeof handbookDialog.showModal === "function") handbookDialog.showModal();
+    else handbookDialog.setAttribute("open", "");
+  });
+});
+
+document.querySelectorAll("[data-handbook-close]").forEach((button) => {
+  button.addEventListener("click", closeHandbook);
+});
+
+handbookDialog?.addEventListener("click", (event) => {
+  if (event.target === handbookDialog) closeHandbook();
+});

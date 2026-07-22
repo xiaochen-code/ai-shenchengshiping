@@ -227,6 +227,20 @@ def test_products_page_uses_structured_chinese_review(app_services) -> None:
     assert "尺寸类型" in html
 
 
+def test_user_handbook_is_available_as_a_closable_global_dialog(app_services) -> None:
+    client = TestClient(create_app(app_services))
+
+    marketing = client.get("/products")
+    workspace = client.get("/products?workspace=1")
+
+    for page in (marketing.text, workspace.text):
+        assert 'data-handbook-open' in page
+        assert 'id="user-handbook-dialog"' in page
+        assert 'data-handbook-close' in page
+        assert "用户使用必读手册" in page
+        assert "第一次使用，照着这 6 步做" in page
+
+
 def test_create_product_accepts_round_dimensions(app_services) -> None:
     client = TestClient(create_app(app_services))
     response = client.post(

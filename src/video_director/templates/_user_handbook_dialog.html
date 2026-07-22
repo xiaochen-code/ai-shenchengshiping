@@ -1,0 +1,133 @@
+<dialog class="handbook-dialog" id="user-handbook-dialog" aria-labelledby="user-handbook-title">
+  <div class="handbook-shell">
+    <header class="handbook-header">
+      <div>
+        <span class="eyebrow">USER GUIDE</span>
+        <h2 id="user-handbook-title">用户使用必读手册</h2>
+        <p>第一次使用也不用怕，照着下面做就可以。</p>
+      </div>
+      <button class="handbook-close" type="button" data-handbook-close aria-label="关闭使用手册">×</button>
+    </header>
+
+    <div class="handbook-body">
+      <section class="handbook-lead">
+        <strong>先记住一句话</strong>
+        <p>先准备清楚的产品图和真实尺寸，让 AI 分析后认真检查，确认没错再开始生成视频。</p>
+      </section>
+
+      <section class="handbook-section">
+        <h3>第一次使用，照着这 6 步做</h3>
+        <ol class="handbook-steps">
+          <li><strong>导入产品</strong><span>准备清楚的产品图，一个产品放在一个文件夹里。</span></li>
+          <li><strong>填写真实尺寸</strong><span>选择合适的尺寸类型，再填数字和单位。</span></li>
+          <li><strong>点击 AI 分析</strong><span>系统会整理产品名称、外观、卖点和不能乱说的内容。</span></li>
+          <li><strong>人工检查并确认</strong><span>产品名、材质、卖点或尺寸不对，先改好再保存。</span></li>
+          <li><strong>选择生成方式</strong><span>想先试一条就用单条生成；产品多再用批量生成。</span></li>
+          <li><strong>去任务中心看结果</strong><span>页面会自动更新；成功后可以预览和下载视频。</span></li>
+        </ol>
+      </section>
+
+      <details class="handbook-topic" open>
+        <summary>一、产品图片怎么准备？</summary>
+        <div>
+          <p>用清楚、完整、没有遮挡的产品图。产品最好放在干净背景上，不要把几种不同产品塞进同一张主图。</p>
+          <ul>
+            <li>支持 PNG、JPEG、WebP。</li>
+            <li>多角度图片可以一起上传，但第一张尽量用最清楚的主视图。</li>
+            <li>更换图片会整组替换旧图片，换完必须重新做 AI 分析。</li>
+            <li>批量导入时，一个一级文件夹代表一个产品；文件夹名推荐写成“SKU - 产品名称”。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>二、尺寸到底怎么填？</summary>
+        <div>
+          <p>尺寸会影响人物手持比例和产品在画面里的大小，所以一定要填真实数据，不要凭感觉。</p>
+          <ul>
+            <li>普通盒子：长 × 宽 × 高。</li>
+            <li>圆形产品：直径 × 高度。</li>
+            <li>铲子或长柄工具：总长 × 最大宽度 × 最大厚度。</li>
+            <li>扁平产品、包袋、服装、线材：选择页面对应的尺寸类型。</li>
+            <li>特殊产品：选择“自定义尺寸”，自己填写每一项叫什么。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>三、AI 分析以后要检查什么？</summary>
+        <div>
+          <p>AI 不是百分之百正确。重点检查：产品名称、产品类别、外观结构、颜色材质、可见文字、允许卖点、禁止宣称和尺寸。</p>
+          <p><strong>看见错误就直接改。</strong>点击“保存并确认资料”以后，这些内容才会进入画板、分镜和视频。</p>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>四、人物和场景怎么写？</summary>
+        <div>
+          <p>这两项都可以不填。留空时，系统会按产品自己设计。</p>
+          <p>人物建议写“人物类型 + 年龄段 + 服装 + 气质”。例如：30 至 40 岁马来西亚成年女性，佩戴素色端庄头巾，穿简洁长袖日常服装，亲切自然。</p>
+          <p>场景建议只写一个主要地点，例如：明亮公寓厨房、简洁办公室茶水间。不要一次写很多互相冲突的地方。</p>
+          <p>系统不会上传人物画像给 Seedance。它会用文字人物卡生成真人，并尽量使用中景、侧面、肩后和手部操作，减少正脸大特写。</p>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>五、单条生成和批量生成有什么区别？</summary>
+        <div>
+          <p><strong>单条生成：</strong>适合第一次测试产品，先看看人物、场景、比例和卖点是否合适。</p>
+          <p><strong>批量生成：</strong>适合多个已经确认资料的产品。每个产品可以生成 1–10 条不同视频，一次视频任务总数最多 200 条。</p>
+          <p><strong>并发任务数：</strong>表示同时跑几条任务，不是每个产品生成几条。数字越大不代表单条更快，只代表同时处理得更多。</p>
+          <p>批量任务连续失败 3 条会自动暂停。先看失败原因，处理以后再点“检查后继续批次”。</p>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>六、任务中心怎么看？</summary>
+        <div>
+          <p>正常流程会依次经过：产品输入、创意方案、画板提示词、视觉画板、连续分镜、视频提示词、提交 Seedance、等待视频、下载和检查。</p>
+          <ul>
+            <li>长时间停在 GPT 或画板：通常是在等外部 AI 返回。</li>
+            <li>停在“等待视频生成”：Seedance 正在渲染，不等于后端卡死。</li>
+            <li>确实不想继续：点击“停止生成”。已经提交给 Seedance 的任务仍可能继续运行和计费。</li>
+            <li>失败后重试会重新调用付费服务，先看清错误原因再决定。</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>七、常见报错，用大白话解释</summary>
+        <div>
+          <dl class="handbook-errors">
+            <div><dt>JSON 截断</dt><dd>GPT 话还没说完就停了。系统会自动重试一次创意方案。</dd></div>
+            <div><dt>InputImageSensitiveContentDetected</dt><dd>输入图片被平台拦截，常见原因是真人脸、隐私信息或图片内容问题。</dd></div>
+            <div><dt>OutputVideoSensitiveContentDetected</dt><dd>输入已经通过，但 Seedance 生成出来的视频被审核拦截，失败任务不会返回成片。</dd></div>
+            <div><dt>提交失败或网络错误</dt><dd>外部服务暂时不可用。先不要连续点击，避免产生重复任务。</dd></div>
+          </dl>
+        </div>
+      </details>
+
+      <details class="handbook-topic">
+        <summary>八、费用要注意什么？</summary>
+        <div>
+          <p>创建任务前，页面会显示单条预估和总计预估。预估不是最终账单，实际费用以服务商账单为准。</p>
+          <ul>
+            <li>AI 分析、画板、分镜和视频生成都可能产生费用。</li>
+            <li>失败任务是否收费，要看服务商有没有实际生成和结算。</li>
+            <li>第一次使用新产品，建议先生成 1 条，确认没问题再批量。</li>
+          </ul>
+        </div>
+      </details>
+
+      <section class="handbook-warning">
+        <strong>最后提醒</strong>
+        <p>AI 会犯错，Seedance 审核也可能误判。产品事实、卖点、尺寸和最终视频都要人工检查；“生成成功”不代表内容一定正确。</p>
+      </section>
+    </div>
+
+    <footer class="handbook-footer">
+      <span>建议新员工第一次操作时打开本手册，边看边做。</span>
+      <button class="button button-primary" type="button" data-handbook-close>我知道了</button>
+    </footer>
+  </div>
+</dialog>

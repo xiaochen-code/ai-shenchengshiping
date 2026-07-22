@@ -1927,3 +1927,70 @@ body::after { display: none; }
   .import-summary { grid-template-columns: 1fr 1fr; }
   .batch-result-controls { align-items: stretch; flex-direction: column; }
 }
+
+.cosmic-nav-button {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.handbook-dialog {
+  width: min(920px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 28px 80px rgba(17, 24, 39, .24);
+}
+.handbook-dialog::backdrop { background: rgba(15, 18, 25, .58); backdrop-filter: blur(4px); }
+.handbook-shell { display: grid; max-height: calc(100vh - 2rem); grid-template-rows: auto minmax(0, 1fr) auto; }
+.handbook-header,
+.handbook-footer { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; padding: 1.25rem 1.5rem; background: #fff; }
+.handbook-header { border-bottom: 1px solid var(--border); }
+.handbook-header h2 { margin: .15rem 0 .2rem; font-size: clamp(1.35rem, 3vw, 2rem); }
+.handbook-header p,
+.handbook-footer span { margin: 0; color: var(--muted); font-size: .78rem; }
+.handbook-close { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border: 1px solid var(--border); border-radius: 50%; background: #fff; color: var(--text); font-size: 1.6rem; line-height: 1; cursor: pointer; }
+.handbook-close:hover { background: var(--surface-soft); }
+.handbook-body { overflow: auto; padding: 1.25rem 1.5rem 1.5rem; background: #f8f9fb; }
+.handbook-lead,
+.handbook-warning { padding: 1rem 1.1rem; border-radius: 12px; }
+.handbook-lead { border: 1px solid rgba(54, 32, 255, .16); background: #f0efff; }
+.handbook-warning { margin-top: 1rem; border: 1px solid rgba(181, 125, 0, .24); background: #fff8e7; }
+.handbook-lead p,
+.handbook-warning p { margin: .35rem 0 0; color: #4b5563; line-height: 1.7; }
+.handbook-section { margin: 1.25rem 0; }
+.handbook-section h3 { margin: 0 0 .8rem; font-size: 1.05rem; }
+.handbook-steps { display: grid; margin: 0; padding: 0; gap: .65rem; counter-reset: handbook-step; list-style: none; }
+.handbook-steps li { display: grid; position: relative; min-height: 48px; padding: .75rem .9rem .75rem 3.4rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; gap: .15rem; }
+.handbook-steps li::before { display: grid; position: absolute; top: .65rem; left: .8rem; width: 30px; height: 30px; place-items: center; border-radius: 9px; background: var(--accent); color: #fff; font-size: .75rem; font-weight: 800; counter-increment: handbook-step; content: counter(handbook-step); }
+.handbook-steps strong { font-size: .82rem; }
+.handbook-steps span { color: var(--muted); font-size: .75rem; line-height: 1.55; }
+.handbook-topic { margin-top: .65rem; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.handbook-topic summary { padding: .9rem 1rem; font-size: .82rem; font-weight: 800; cursor: pointer; }
+.handbook-topic[open] summary { border-bottom: 1px solid var(--border); }
+.handbook-topic > div { padding: .9rem 1rem 1rem; color: #4b5563; font-size: .78rem; line-height: 1.75; }
+.handbook-topic p { margin: 0 0 .65rem; }
+.handbook-topic p:last-child { margin-bottom: 0; }
+.handbook-topic ul { margin: .35rem 0 0; padding-left: 1.25rem; }
+.handbook-topic li + li { margin-top: .3rem; }
+.handbook-errors { display: grid; margin: 0; gap: .6rem; }
+.handbook-errors div { display: grid; padding: .7rem .8rem; border-radius: 8px; background: var(--surface-soft); gap: .2rem; }
+.handbook-errors dt { color: var(--text); font-weight: 800; }
+.handbook-errors dd { margin: 0; }
+.handbook-footer { border-top: 1px solid var(--border); }
+
+@media (max-width: 620px) {
+  .handbook-dialog { width: calc(100vw - 1rem); max-height: calc(100vh - 1rem); }
+  .handbook-shell { max-height: calc(100vh - 1rem); }
+  .handbook-header,
+  .handbook-body,
+  .handbook-footer { padding-right: 1rem; padding-left: 1rem; }
+  .handbook-footer { align-items: stretch; flex-direction: column; }
+  .handbook-footer .button { width: 100%; }
+}
