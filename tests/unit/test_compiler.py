@@ -255,6 +255,52 @@ def test_seedance_prompt_is_detailed_and_within_1900_characters() -> None:
     assert "按上述文字分镜保持人物、场景和镜头连续性" in prompt
 
 
+def test_blank_character_does_not_inject_a_concrete_character() -> None:
+    product = ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["保持真实比例"],
+        category="drinkware", use_cases=["hydration"],
+        shape_and_structure=["tall body"], colors_and_materials=["cream"],
+        brand_text=[], identifying_parts=["handle"],
+        allowed_selling_points=["easy to carry"], forbidden_claims=[],
+        appearance_lock="Preserve appearance.",
+    )
+
+    prompt = compile_seedance_prompt(
+        valid_storyboard(), product, "", character_prompt=""
+    )
+
+    assert "人物设定：" not in prompt
+    assert "穆斯林" not in prompt
+
+
+def test_selected_live_action_character_survives_prompt_compaction() -> None:
+    product = ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["保持真实比例"],
+        category="drinkware", use_cases=["hydration"],
+        shape_and_structure=["tall body"], colors_and_materials=["cream"],
+        brand_text=[], identifying_parts=["handle"],
+        allowed_selling_points=["easy to carry"], forbidden_claims=[],
+        appearance_lock="Preserve appearance.",
+    )
+    character = (
+        "一名30至40岁的虚构马来西亚穆斯林成年女性，真实自然的成年人面部比例，"
+        "佩戴纯色端庄头巾，穿现代简洁长袖日常服装，亲切自信，动作自然，"
+        "真人电商广告摄影质感。人物可以随机生成，不模仿任何真实人物或名人。"
+        "禁止卡通、动漫、插画、幼态或未成年人外貌。"
+    )
+
+    prompt = compile_seedance_prompt(
+        valid_storyboard(), product, "更换场景和钩子" * 200,
+        character_prompt=character,
+    )
+
+    for phrase in ("虚构", "成年女性", "真人", "禁止卡通", "未成年人"):
+        assert phrase in prompt
+    assert len(prompt) <= 1900
+
+
 def test_seedance_prompt_compacts_verbose_real_world_storyboard() -> None:
     product = ProductAnalysis(
         dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},

@@ -57,6 +57,25 @@ def _compact(value: str, limit: int) -> str:
     return compact if len(compact) <= limit else compact[: limit - 1] + "…"
 
 
+def _character_constraint(value: str, limit: int) -> str:
+    compact = " ".join(value.split())
+    if len(compact) <= limit:
+        return compact
+    markers = (
+        "虚构",
+        "成年女性",
+        "穆斯林",
+        "头巾",
+        "真人",
+        "禁止卡通",
+        "未成年人",
+    )
+    required = "、".join(marker for marker in markers if marker in compact)
+    suffix = f"；核心约束：{required}" if required else ""
+    head_limit = max(1, limit - len(suffix) - 1)
+    return f"{compact[:head_limit]}…{suffix}"
+
+
 def compile_board_prompt(
     plan: CreativePlan,
     product: ProductAnalysis,
@@ -153,7 +172,10 @@ def _render_seedance_prompt(
         f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
     ]
     if character_prompt.strip():
-        lines.append(f"人物设定：{_compact(character_prompt, limits['character'])}；全片保持身份与造型一致")
+        lines.append(
+            f"人物设定：{_character_constraint(character_prompt, limits['character'])}；"
+            "全片保持人物类型与造型一致"
+        )
     if fixed_scene_prompt.strip():
         lines.append(f"固定场景：{_compact(fixed_scene_prompt, limits['fixed_scene'])}；保持主环境，可变化机位构图动作")
     if product.forbidden_claims:

@@ -171,7 +171,12 @@ class StageHandlers:
         images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
         run = self.runs.get(run_id)
         prompt_controls = [
-            f"人物设定：{run['character_prompt']}" if run["character_prompt"] else "人物设定：系统自动设计",
+            (
+                f"人物设定：{run['character_prompt']}"
+                "（用户硬约束，不得改写为其他人物类型或视觉风格）"
+                if run["character_prompt"]
+                else "人物设定：系统自动设计"
+            ),
             f"固定场景：{run['fixed_scene_prompt']}" if run["fixed_scene_prompt"] else "固定场景：系统自动设计",
         ]
         plan = self.openai.structured(

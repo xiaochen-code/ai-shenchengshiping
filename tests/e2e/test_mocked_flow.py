@@ -40,11 +40,15 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
 
 def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
     product_id = local_system.create_confirmed_product()
+    character = (
+        "一名30至40岁的虚构马来西亚穆斯林成年女性，真人电商广告摄影质感。"
+        "禁止卡通、动漫、插画、幼态或未成年人外貌。"
+    )
     run_id = local_system.runs.create(
         product_id,
         local_system.services.products.snapshot(product_id),
         "突出便携",
-        character_prompt="穆斯林卡通女性",
+        character_prompt=character,
         fixed_scene_prompt="明亮客厅",
     )
 
@@ -52,16 +56,17 @@ def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
 
     creative_text = local_system.openai.structured_calls[0][2]
     storyboard_text = local_system.openai.structured_calls[1][2]
-    assert "人物设定：穆斯林卡通女性" in creative_text
+    assert f"人物设定：{character}" in creative_text
     assert "固定场景：明亮客厅" in creative_text
-    assert "人物设定：穆斯林卡通女性" in storyboard_text
+    assert f"人物设定：{character}" in storyboard_text
     assert "固定场景：明亮客厅" in storyboard_text
     board_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
-    assert "【固定人物】穆斯林卡通女性" in board_path.read_text()
+    assert f"【固定人物】{character}" in board_path.read_text()
     seedance_text = next(
         item["text"] for item in local_system.seedance_request["content"]
         if item["type"] == "text"
     )
-    assert "人物设定：穆斯林卡通女性" in seedance_text
+    for phrase in ("虚构", "成年女性", "真人", "禁止卡通", "未成年人"):
+        assert phrase in seedance_text
     assert "固定场景：明亮客厅" in seedance_text
