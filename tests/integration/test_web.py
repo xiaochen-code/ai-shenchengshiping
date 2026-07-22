@@ -314,6 +314,34 @@ def test_non_completed_run_cannot_be_marked_for_editing(app_services) -> None:
     assert app_services.runs.get(run_id)["edit_later_at"] is None
 
 
+def test_preview_keeps_edit_later_but_download_clears_it(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    run_id = create_completed_run_for_editing(app_services)
+    app_services.runs.mark_edit_later(run_id)
+
+    preview = client.get(f"/runs/{run_id}/video")
+
+    assert preview.status_code == 200
+    assert app_services.runs.get(run_id)["edit_later_at"] is not None
+
+    download = client.get(f"/runs/{run_id}/video/download")
+
+    assert download.status_code == 200
+    assert "attachment" in download.headers["content-disposition"]
+    assert app_services.runs.get(run_id)["edit_later_at"] is None
+
+
+def test_missing_download_keeps_edit_later_marker(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    run_id = create_completed_run_for_editing(app_services, with_video=False)
+    app_services.runs.mark_edit_later(run_id)
+
+    response = client.get(f"/runs/{run_id}/video/download")
+
+    assert response.status_code == 404
+    assert app_services.runs.get(run_id)["edit_later_at"] is not None
+
+
 def test_create_product_accepts_round_dimensions(app_services) -> None:
     client = TestClient(create_app(app_services))
     response = client.post(

@@ -1261,6 +1261,23 @@ def run_video(request: Request, run_id: str) -> FileResponse:
     )
 
 
+@router.get("/runs/{run_id}/video/download")
+def download_run_video(request: Request, run_id: str) -> FileResponse:
+    services: Services = request.app.state.services
+    row = services.artifacts.latest(run_id, "final.mp4")
+    if row is None:
+        raise HTTPException(404, "视频尚未生成")
+    path = services.store.resolve(Path(str(row["relative_path"])))
+    if not path.is_file():
+        raise HTTPException(404, "成片文件不存在")
+    services.runs.clear_edit_later(run_id)
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=f"{run_id}.mp4",
+    )
+
+
 @router.post("/runs/{run_id}/edit-later")
 def mark_run_edit_later(request: Request, run_id: str) -> RedirectResponse:
     try:
