@@ -380,6 +380,9 @@ def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> 
 
     assert 'name="character_prompt"' in page.text
     assert 'name="character_prompt" list="character-presets"' in page.text
+    assert "人物偏好" in page.text
+    assert "填写内容可能为真人成片兼容性自动调整" in page.text
+    assert "人物 <small>可选，留空由系统自动设计</small>" not in page.text
     for phrase in (
         "30至40岁的马来西亚成年女性",
         "素色端庄头巾",

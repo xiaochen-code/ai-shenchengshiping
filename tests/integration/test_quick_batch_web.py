@@ -44,7 +44,10 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     assert "统一创意偏好" in page.text
     assert "单独创意偏好" in page.text
     assert "每个产品生成数量" in page.text
-    assert "统一人物" in page.text
+    assert "统一人物偏好" in page.text
+    assert "单独人物偏好" in page.text
+    assert "填写内容可能为真人成片兼容性自动调整" in page.text
+    assert 'name="global_character_prompt"' in page.text
     for phrase in (
         "30至40岁的马来西亚成年女性",
         "素色端庄头巾",
