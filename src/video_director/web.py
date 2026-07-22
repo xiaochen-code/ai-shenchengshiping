@@ -31,6 +31,7 @@ from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.prompt_presets import PromptPresetRepository
 from video_director.product_folder_import import ProductFolderImporter
+from video_director.product_review import parse_product_review
 from video_director.product_analysis_queue import ProductAnalysisQueue
 from video_director.providers.errors import TransientProviderError
 from video_director.quick_batch import (
@@ -41,7 +42,6 @@ from video_director.quick_batch import (
 from video_director.config import Settings
 from video_director.db import Database
 from video_director.media import MediaValidator
-from video_director.models import ProductAnalysis
 from video_director.providers.openai_provider import OpenAIProvider
 from video_director.providers.seedance import SeedanceProvider
 from video_director.repos import (
@@ -1063,17 +1063,17 @@ def analyze_product(request: Request, product_id: str) -> RedirectResponse:
 
 
 @router.post("/products/{product_id}/confirm")
-def confirm_product(
+async def confirm_product(
     request: Request,
     product_id: str,
-    analysis_json: Annotated[str, Form()],
 ) -> RedirectResponse:
+    services: Services = request.app.state.services
     try:
-        analysis = ProductAnalysis.model_validate_json(analysis_json)
-        services: Services = request.app.state.services
-        services.products.confirm(product_id, analysis)
+        form = await request.form()
+        review = parse_product_review(form)
+        services.products.review_and_confirm(product_id, review)
     except ValueError as error:
-        raise HTTPException(422, "产品分析 JSON 无效") from error
+        raise HTTPException(422, str(error)) from error
     try:
         services.product_index.upsert(product_id)
     except (

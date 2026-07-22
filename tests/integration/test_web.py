@@ -19,6 +19,9 @@ def png() -> bytes:
 
 
 class FakeOpenAI:
+    def embed(self, texts):
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
     def structured(self, schema_type, instructions, text, image_paths):
         if schema_type is ProductAnalysis:
             return ProductAnalysis(
@@ -155,6 +158,59 @@ def test_dimension_route_saves_values_and_resets_analysis(app_services) -> None:
     product = app_services.products.get(product_id)
     assert product["dimension_length"] == 30
     assert product["analysis_status"] == "draft"
+
+
+def test_structured_review_updates_name_dimensions_and_analysis_atomically(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Old name", [png()])
+    response = client.post(
+        f"/products/{product_id}/confirm",
+        data={
+            "product_name": "B3 不锈钢食品容器",
+            "category": "不锈钢食品容器",
+            "use_cases": "收纳食物\n盛放点心",
+            "shape_and_structure": "圆形盒体\n分离式上盖",
+            "colors_and_materials": "银色不锈钢",
+            "brand_text": "B3",
+            "identifying_parts": "上盖\n圆形盒体",
+            "allowed_selling_points": "分离式上盖",
+            "forbidden_claims": "不得声称完全密封",
+            "appearance_lock": "保持银色圆形盒体、分离式上盖以及原始外观比例完全一致。",
+            "dimension_profile": "round",
+            "dimension_value_1": "10",
+            "dimension_value_2": "5",
+            "dimension_unit": "cm",
+            "dimension_notes": "",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    product = app_services.products.get(product_id)
+    assert product["name"] == "B3 不锈钢食品容器"
+    assert product["dimension_profile"] == "round"
+    assert product["dimension_width"] == 10
+    assert product["dimension_height"] == 5
+    assert product["analysis_status"] == "confirmed"
+    analysis = ProductAnalysis.model_validate_json(str(product["analysis_json"]))
+    assert analysis.allowed_selling_points == ["分离式上盖"]
+
+
+def test_invalid_review_does_not_partially_update(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Original", [png()])
+    before = app_services.products.get(product_id)
+
+    response = client.post(
+        f"/products/{product_id}/confirm",
+        data={"product_name": "Changed"},
+    )
+
+    assert response.status_code == 422
+    after = app_services.products.get(product_id)
+    assert after["name"] == before["name"]
+    assert after["dimension_length"] == before["dimension_length"]
+    assert after["analysis_json"] == before["analysis_json"]
 
 
 def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:

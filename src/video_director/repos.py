@@ -11,6 +11,7 @@ from video_director.catalog import CatalogRow, ProductDimensions, normalize_iden
 from video_director.db import Database
 from video_director.dimension_profiles import DimensionSelection, selection_from_stored
 from video_director.models import ProductAnalysis
+from video_director.product_review import ProductReview
 from video_director.storage import StoredFile
 
 STAGES = (
@@ -604,6 +605,37 @@ class ProductRepository:
                    WHERE id=?""",
                 (now(), now(), product_id),
             )
+
+    def review_and_confirm(self, product_id: str, review: ProductReview) -> None:
+        selection = review.dimension_selection
+        dimensions = selection.dimensions
+        if review.analysis.dimensions != dimensions:
+            raise ValueError("产品分析尺寸与用户填写不一致")
+        timestamp = now()
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET name=?,dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,dimension_profile=?,
+                   dimension_labels_json=?,dimension_notes=?,analysis_json=?,
+                   analysis_status='confirmed',confirmed_at=?,index_status='pending',updated_at=?
+                   WHERE id=?""",
+                (
+                    review.product_name,
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    selection.profile,
+                    json.dumps(selection.labels, ensure_ascii=False),
+                    selection.notes,
+                    review.analysis.model_dump_json(),
+                    timestamp,
+                    timestamp,
+                    product_id,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("产品不存在")
 
     def snapshot(self, product_id: str) -> dict[str, object]:
         with self.db.connect() as connection:
