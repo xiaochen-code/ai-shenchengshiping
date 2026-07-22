@@ -315,9 +315,15 @@ class StageHandlers:
             self.runs.set_external_task(run_id, existing)
             return
         prompt = self._path(run_id, "seedance-prompt.txt")
-        board = self._path(run_id, "board.png")
+        if prompt is None:
+            raise RuntimeError("Seedance inputs missing")
+        request = self._seedance_request(run_id, prompt.read_text(encoding="utf-8"))
+        task_id = self._create_seedance_task(run_id, request)
+        self.runs.set_external_task(run_id, task_id)
+
+    def _seedance_request(self, run_id: str, prompt_text: str) -> dict[str, object]:
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if prompt is None or board is None or snapshot_path is None:
+        if snapshot_path is None:
             raise RuntimeError("Seedance inputs missing")
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         if not snapshot["images"]:
@@ -326,12 +332,7 @@ class StageHandlers:
         content: list[dict[str, object]] = [
             {
                 "type": "text",
-                "text": prompt.read_text(encoding="utf-8"),
-            },
-            {
-                "type": "image_url",
-                "image_url": {"url": self._data_url(board)},
-                "role": "reference_image",
+                "text": prompt_text,
             },
             {
                 "type": "image_url",
@@ -339,13 +340,15 @@ class StageHandlers:
                 "role": "reference_image",
             },
         ]
-        request = {
+        return {
             "content": content,
             "duration": self.settings.seedance_duration_seconds,
             "ratio": "9:16",
             "resolution": self.settings.seedance_resolution,
             "generate_audio": True,
         }
+
+    def _create_seedance_task(self, run_id: str, request: dict[str, object]) -> str:
         canonical = json.dumps(request, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
         attempt_id = self.attempts.begin(run_id, fingerprint)
@@ -376,7 +379,7 @@ class StageHandlers:
             )
             raise
         self.attempts.attach_external_task(attempt_id, task_id)
-        self.runs.set_external_task(run_id, task_id)
+        return task_id
 
     def poll_seedance(self, run_id: str) -> None:
         if self._path(run_id, "seedance-response.json"):
@@ -388,6 +391,22 @@ class StageHandlers:
         if task.status in {"queued", "running"}:
             raise DeferredStage(15)
         if task.status != "succeeded" or not task.video_url:
+            if (
+                task.error_code == "OutputVideoSensitiveContentDetected"
+                and self.attempts.create_count(run_id) == 1
+            ):
+                prompt = self._path(run_id, "seedance-prompt.txt")
+                if prompt is None:
+                    raise RuntimeError("Seedance prompt missing")
+                safe_prompt = prompt.read_text(encoding="utf-8") + (
+                    "\n【安全重试】保留产品、场景、剧情和对白；人物改为侧面、背影、"
+                    "中远景和手部操作，避免正面脸部特写，不参考任何真实人物身份。"
+                )
+                retry_id = self._create_seedance_task(
+                    run_id, self._seedance_request(run_id, safe_prompt)
+                )
+                self.runs.set_external_task(run_id, retry_id)
+                raise DeferredStage(15)
             raise RuntimeError(task.error_code or "Seedance failed")
         if urlparse(task.video_url).scheme != "https":
             raise ValueError("video URL must use HTTPS")

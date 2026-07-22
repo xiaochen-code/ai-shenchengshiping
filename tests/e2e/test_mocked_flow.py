@@ -2,6 +2,8 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
+
 
 def test_offline_flow_reaches_completed_once(local_system) -> None:
     product_id = local_system.create_confirmed_product(image_count=10)
@@ -41,9 +43,8 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     assert local_system.seedance_request["duration"] == 15
     assert local_system.seedance_request["resolution"] == "480p"
     content = local_system.seedance_request["content"]
-    assert [item["type"] for item in content] == ["text", "image_url", "image_url"]
+    assert [item["type"] for item in content] == ["text", "image_url"]
     assert content[1]["role"] == "reference_image"
-    assert content[2]["role"] == "reference_image"
     board_row = local_system.artifacts.latest(run_id, "board.png")
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
     snapshot_row = local_system.artifacts.latest(run_id, "input-snapshot.json")
@@ -55,12 +56,11 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
         url = item["image_url"]["url"]
         return base64.b64decode(url.split(",", 1)[1])
 
-    assert decode_data_url(content[1]) == board_path.read_bytes()
-    assert decode_data_url(content[2]) == product_path.read_bytes()
+    assert decode_data_url(content[1]) == product_path.read_bytes()
     assert board_path.read_bytes() != product_path.read_bytes()
 
 
-def test_seedance_submission_requires_the_generated_board(local_system) -> None:
+def test_seedance_submission_does_not_send_the_generated_board(local_system) -> None:
     product_id = local_system.create_confirmed_product()
     run_id = local_system.create_run(product_id)
     handlers = local_system.services.worker.handlers
@@ -78,13 +78,44 @@ def test_seedance_submission_requires_the_generated_board(local_system) -> None:
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
     board_path.unlink()
 
-    try:
-        handlers["submit_seedance"](run_id)
-    except RuntimeError as error:
-        assert str(error) == "artifact missing: board.png"
-    else:
-        raise AssertionError("missing board should prevent Seedance submission")
-    assert local_system.seedance_create_calls == 0
+    handlers["submit_seedance"](run_id)
+
+    assert local_system.seedance_create_calls == 1
+    assert len(local_system.seedance_request["content"]) == 2
+
+
+def test_sensitive_output_gets_one_face_safe_retry(local_system) -> None:
+    from video_director.providers.seedance import SeedanceTask
+    from video_director.workflow import DeferredStage
+
+    product_id = local_system.create_confirmed_product()
+    run_id = local_system.create_run(product_id)
+    handlers = local_system.services.worker.handlers
+    for stage in (
+        "prepare_input", "generate_creative_plan", "compile_board_prompt",
+        "generate_board", "generate_storyboard", "compile_seedance_prompt",
+        "submit_seedance",
+    ):
+        handlers[stage](run_id)
+
+    local_system.seedance.get_task = lambda task_id: SeedanceTask(
+        id=task_id,
+        status="failed",
+        video_url=None,
+        error_code="OutputVideoSensitiveContentDetected",
+    )
+
+    with pytest.raises(DeferredStage):
+        handlers["poll_seedance"](run_id)
+
+    assert local_system.seedance_create_calls == 2
+    retry_text = local_system.seedance_request["content"][0]["text"]
+    assert "安全重试" in retry_text
+    assert "避免正面脸部特写" in retry_text
+
+    with pytest.raises(RuntimeError, match="OutputVideoSensitiveContentDetected"):
+        handlers["poll_seedance"](run_id)
+    assert local_system.seedance_create_calls == 2
 
 
 def test_character_preference_is_normalized_once_before_downstream_prompts(

@@ -4,15 +4,15 @@ FIXED_RULES = (
     "固定规则：故事发生在马来西亚，人物说自然口语化的马来西亚马来语。",
     "镜头1、2不得出现目标产品；镜头3首次出现目标产品。",
     "最终视频为9:16 TikTok竖屏、真人实拍质感，按上述文字分镜保持人物、场景和镜头连续性。",
+    "人物不对应真实身份，以中景、侧面和手部操作为主；避免证件照式正脸和长时间脸部特写。",
     "生成对白、环境声、音效和音乐；禁止生成字幕、标题、贴纸、角标、信息条或水印。",
     "以@产品图为唯一外观依据，保持结构、比例、颜色、材质、部件、品牌和原有文字。",
     "不得添加新的屏幕文字，不得使用禁用宣称。",
 )
 
 REFERENCE_RULES = (
-    "参考图1为@画板：人物、服装、场景、光影、构图和镜头连续性以@画板为准。",
-    "参考图2为@产品图：产品结构、比例、颜色、材质、部件、品牌和原有文字以@产品图为准。",
-    "两者冲突时，产品外观和比例以@产品图为最高优先级。",
+    "画板已转为下述文字分镜；人物、服装、场景、光影和镜头连续性按文字执行。",
+    "唯一输入参考图为@产品图，产品外观与比例必须一致。",
 )
 
 MAX_VIDEO_PROMPT_CHARS = 1900
@@ -201,7 +201,7 @@ def _render_seedance_prompt(
             f"禁用宣称：{_compact('；'.join(product.forbidden_claims), limits['forbidden'])}"
         )
     for shot in storyboard.shots:
-        aliases = ",".join(shot.asset_aliases) or "无"
+        aliases = ",".join(alias for alias in shot.asset_aliases if alias != "@画板") or "无"
         lines.append(
             f"镜头{shot.number} {shot.start_seconds:g}-{shot.end_seconds:g}秒｜"
             f"场景:{_compact(shot.scene, limits['scene'])}/"

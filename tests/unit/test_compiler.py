@@ -162,14 +162,15 @@ def test_fixed_rules_are_appended_after_creative_content() -> None:
     assert prompt.endswith("\n".join(FIXED_RULES))
     assert "马来西亚" in prompt and "马来语" in prompt
     assert "禁止生成字幕" in prompt
-    assert "参考图1为@画板" in prompt
-    assert "参考图2为@产品图" in prompt
-    assert "人物、服装、场景、光影、构图和镜头连续性以@画板为准" in prompt
-    assert "产品外观和比例以@产品图为最高优先级" in prompt
-    assert "素材:@画板,@产品图" in prompt
+    assert "画板已转为下述文字分镜" in prompt
+    assert "唯一输入参考图为@产品图" in prompt
+    assert "人物、服装、场景、光影和镜头连续性按文字执行" in prompt
+    assert "素材:@产品图" in prompt
     assert "允许卖点：easy to carry" in prompt
     assert "产品尺寸与比例：人物手持时保持约25厘米长度的真实比例" in prompt
     assert "@参考产品图" not in prompt
+    assert "避免证件照式正脸" in prompt
+    assert "以中景、侧面和手部操作为主" in prompt
 
 
 def test_board_prompt_contains_required_chinese_modules() -> None:
@@ -288,7 +289,7 @@ def test_seedance_prompt_is_detailed_and_within_1900_characters() -> None:
     assert all(f"镜头{number}" in prompt for number in range(1, 9))
     assert "镜头1、2不得出现目标产品" in prompt
     assert "镜头3首次出现目标产品" in prompt
-    assert "@画板" in prompt
+    assert "@画板" not in prompt
     assert "按上述文字分镜保持人物、场景和镜头连续性" in prompt
 
 
@@ -383,7 +384,7 @@ def test_seedance_prompt_compacts_verbose_real_world_storyboard() -> None:
 
     assert len(prompt) <= 1900
     assert all(f"镜头{number}" in prompt for number in range(1, 9))
-    for phrase in ("参考图1为@画板", "参考图2为@产品图", "@产品图为最高优先级"):
+    for phrase in ("画板已转为下述文字分镜", "唯一输入参考图为@产品图"):
         assert phrase in prompt
     assert prompt.endswith("\n".join(FIXED_RULES))
 
