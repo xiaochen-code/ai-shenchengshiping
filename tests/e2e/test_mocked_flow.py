@@ -84,9 +84,8 @@ def test_seedance_submission_does_not_send_the_generated_board(local_system) -> 
     assert len(local_system.seedance_request["content"]) == 2
 
 
-def test_sensitive_output_gets_one_face_safe_retry(local_system) -> None:
+def test_sensitive_output_fails_without_resubmitting(local_system) -> None:
     from video_director.providers.seedance import SeedanceTask
-    from video_director.workflow import DeferredStage
 
     product_id = local_system.create_confirmed_product()
     run_id = local_system.create_run(product_id)
@@ -105,20 +104,13 @@ def test_sensitive_output_gets_one_face_safe_retry(local_system) -> None:
         error_code="OutputVideoSensitiveContentDetected",
     )
 
-    with pytest.raises(DeferredStage):
-        handlers["poll_seedance"](run_id)
-
-    assert local_system.seedance_create_calls == 2
-    retry_text = local_system.seedance_request["content"][0]["text"]
-    assert "安全重试" in retry_text
-    assert "避免正面脸部特写" in retry_text
-
     with pytest.raises(RuntimeError, match="OutputVideoSensitiveContentDetected"):
         handlers["poll_seedance"](run_id)
-    assert local_system.seedance_create_calls == 2
+
+    assert local_system.seedance_create_calls == 1
 
 
-def test_character_preference_is_normalized_once_before_downstream_prompts(
+def test_character_preference_stays_soft_without_safety_rewrite(
     local_system,
 ) -> None:
     product_id = local_system.create_confirmed_product()
@@ -136,7 +128,8 @@ def test_character_preference_is_normalized_once_before_downstream_prompts(
     creative_text = local_system.openai.structured_calls[0][2]
     storyboard_text = local_system.openai.structured_calls[1][2]
     assert f"人物偏好：{raw_character}" in creative_text
-    assert "可为真人成片兼容性、安全性和一致性进行调整" in creative_text
+    assert "可为真人成片兼容性、安全性和一致性进行调整" not in creative_text
+    assert "明确的成年真人描述" not in local_system.openai.structured_calls[0][1]
     assert "用户硬约束" not in creative_text
     assert "不得改写" not in creative_text
     assert "固定场景：明亮客厅" in creative_text

@@ -169,8 +169,8 @@ def test_fixed_rules_are_appended_after_creative_content() -> None:
     assert "允许卖点：easy to carry" in prompt
     assert "产品尺寸与比例：人物手持时保持约25厘米长度的真实比例" in prompt
     assert "@参考产品图" not in prompt
-    assert "避免证件照式正脸" in prompt
-    assert "以中景、侧面和手部操作为主" in prompt
+    assert "避免证件照式正脸" not in prompt
+    assert "以中景、侧面和手部操作为主" not in prompt
 
 
 def test_board_prompt_contains_required_chinese_modules() -> None:
