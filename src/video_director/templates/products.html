@@ -6,6 +6,34 @@
 {% set analyzed_products = products | selectattr('analysis_status', 'equalto', 'analyzed') | list %}
 {% set pending_products = (products | length) - (confirmed_products | length) %}
 {% set workspace_mode = request.query_params.get('workspace') == '1' %}
+{% macro dimension_fields(prefix='', product=none) %}
+  {% set profile = product.dimension_profile if product else 'standard' %}
+  <div class="dimension-profile-card field-wide" data-dimension-profile>
+    <div class="dimension-profile-heading">
+      <label class="field"><span>尺寸类型 <em>*</em></span>
+        <select name="{{ prefix }}dimension_profile" data-dimension-profile-select>
+          {% for value, label in [('standard','标准长宽高'),('round','圆形产品'),('long_tool','长柄工具'),('flat','扁平产品'),('bag','包袋'),('apparel','服装'),('cable','线材'),('custom','自定义')] %}
+          <option value="{{ value }}"{% if profile == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field dimension-unit-field"><span>单位 <em>*</em></span>
+        <select name="{{ prefix }}dimension_unit"><option value="cm"{% if not product or product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product and product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select>
+      </label>
+    </div>
+    <div class="dimension-profile-values">
+      {% for index in range(1, 4) %}
+      <label class="field" data-dimension-slot="{{ index }}">
+        <span data-dimension-label>{{ product.dimension_labels[index - 1] if product else ['长','宽','高'][index - 1] }}</span>
+        <input name="{{ prefix }}dimension_value_{{ index }}" type="number" min="0.01" step="any" value="{{ product['dimension_value_' ~ index] or '' if product else '' }}" data-dimension-value required>
+        <input name="{{ prefix }}dimension_label_{{ index }}" value="{{ product.dimension_labels[index - 1] if product else '' }}" data-custom-dimension-label placeholder="自定义名称">
+      </label>
+      {% endfor %}
+    </div>
+    <label class="field"><span>尺寸补充说明</span><input name="{{ prefix }}dimension_notes" value="{{ product.dimension_notes or '' if product else '' }}" placeholder="例如：总长包含手柄和工作端"></label>
+    <p class="dimension-preview" data-dimension-summary>保存后，AI 会按这里的真实尺寸设计人物手持和场景比例。</p>
+  </div>
+{% endmacro %}
 {% if not workspace_mode %}
 <section class="cosmic-hero" data-parallax-stage>
   <div class="cosmic-hero-copy">
@@ -158,10 +186,7 @@
     <label class="field"><span>品牌</span><input name="brand" placeholder="例如：ORIGO"></label>
     <label class="field"><span>型号</span><input name="model_number" placeholder="例如：HD01"></label>
     <label class="field"><span>颜色</span><input name="color" placeholder="例如：粉色"></label>
-    <label class="field"><span>长度 <em>*</em></span><input name="length" type="number" min="0.01" step="any" required></label>
-    <label class="field"><span>宽度 <em>*</em></span><input name="width" type="number" min="0.01" step="any" required></label>
-    <label class="field"><span>高度 <em>*</em></span><input name="height" type="number" min="0.01" step="any" required></label>
-    <label class="field"><span>尺寸单位 <em>*</em></span><select name="unit" required><option value="cm" selected>cm</option><option value="mm">mm</option></select></label>
+    {{ dimension_fields() }}
     <label class="field">
       <span>产品事实与禁用宣称</span>
       <textarea name="user_notes" placeholder="只填写确定事实；不确定的容量、材质或功能请明确标注禁用。"></textarea>
@@ -256,13 +281,27 @@
       </div>
 
       <details class="analysis-panel"{% if product.analysis_status == 'analyzed' %} open{% endif %}>
-        <summary><span>产品分析 JSON</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-        {% if product.analysis_json %}
-        <form method="post" action="/products/{{ product.id }}/confirm">
-          <label class="field compact">
-            <span>人工核对后可直接编辑</span>
-            <textarea class="code-editor" name="analysis_json" rows="13" required>{{ product.analysis_json }}</textarea>
-          </label>
+        <summary><span>产品资料与卖点</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+        {% if product.analysis %}
+        <form method="post" action="/products/{{ product.id }}/confirm" class="product-review-form">
+          <div class="review-section"><h4>基本资料</h4>
+            <label class="field"><span>产品名称</span><input name="product_name" value="{{ product.name }}" required></label>
+            <label class="field"><span>产品类别</span><input name="category" value="{{ product.analysis.category }}" required></label>
+            <label class="field field-wide"><span>使用场景/用途（每行一项）</span><textarea name="use_cases" rows="3" required>{{ product.analysis.use_cases | join('\n') }}</textarea></label>
+          </div>
+          <div class="review-section"><h4>外观与识别</h4>
+            <label class="field"><span>外观与结构</span><textarea name="shape_and_structure" rows="4" required>{{ product.analysis.shape_and_structure | join('\n') }}</textarea></label>
+            <label class="field"><span>颜色与材质</span><textarea name="colors_and_materials" rows="4" required>{{ product.analysis.colors_and_materials | join('\n') }}</textarea></label>
+            <label class="field"><span>品牌和可见文字</span><textarea name="brand_text" rows="3">{{ product.analysis.brand_text | join('\n') }}</textarea></label>
+            <label class="field"><span>关键识别特征</span><textarea name="identifying_parts" rows="3" required>{{ product.analysis.identifying_parts | join('\n') }}</textarea></label>
+            <label class="field field-wide"><span>产品外观锁定说明</span><textarea name="appearance_lock" rows="3" minlength="20" required>{{ product.analysis.appearance_lock }}</textarea></label>
+          </div>
+          <div class="review-section"><h4>卖点与限制</h4>
+            <label class="field"><span>允许使用的卖点</span><textarea name="allowed_selling_points" rows="4" required>{{ product.analysis.allowed_selling_points | join('\n') }}</textarea></label>
+            <label class="field"><span>禁止使用的宣称</span><textarea name="forbidden_claims" rows="4">{{ product.analysis.forbidden_claims | join('\n') }}</textarea></label>
+          </div>
+          {{ dimension_fields(product=product) }}
+          <details class="advanced-json"><summary>高级 JSON（仅读）</summary><pre>{{ product.analysis_json }}</pre></details>
           <button class="button button-success" type="submit">
             <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
             保存并确认资料
@@ -282,16 +321,8 @@
         </summary>
         <div class="product-management-content">
           <section class="management-section">
-            <div class="management-section-heading"><strong>产品尺寸</strong><small>AI 将按真实比例设计人物手持和镜头构图</small></div>
-            <form method="post" action="/products/{{ product.id }}/dimensions" class="dimension-editor">
-              <label><span>长</span><input name="length" type="number" min="0.01" step="any" value="{{ product.dimension_length or '' }}" required></label>
-              <span class="dimension-times">×</span>
-              <label><span>宽</span><input name="width" type="number" min="0.01" step="any" value="{{ product.dimension_width or '' }}" required></label>
-              <span class="dimension-times">×</span>
-              <label><span>高</span><input name="height" type="number" min="0.01" step="any" value="{{ product.dimension_height or '' }}" required></label>
-              <label class="dimension-unit"><span>单位</span><select name="unit"><option value="cm"{% if product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select></label>
-              <button class="button button-secondary" type="submit">保存尺寸</button>
-            </form>
+            <div class="management-section-heading"><strong>产品尺寸</strong><small>尺寸已合并到“产品资料与卖点”中统一保存</small></div>
+            {% if product.dimension_unit %}<p class="dimension-preview">{{ product.dimension_labels | join(' × ') }} · {{ product.dimension_length }} × {{ product.dimension_width }} × {{ product.dimension_height }} {{ product.dimension_unit }}</p>{% endif %}
             {% if not product.dimension_unit %}<p class="management-warning">填写完整尺寸后才能进行 AI 分析。</p>{% endif %}
           </section>
 

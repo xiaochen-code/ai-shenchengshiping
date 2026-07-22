@@ -41,6 +41,7 @@ from video_director.quick_batch import (
 )
 from video_director.config import Settings
 from video_director.db import Database
+from video_director.dimension_profiles import parse_dimension_selection
 from video_director.media import MediaValidator
 from video_director.providers.openai_provider import OpenAIProvider
 from video_director.providers.seedance import SeedanceProvider
@@ -279,6 +280,25 @@ def products_page(request: Request) -> HTMLResponse:
         reasons = QuickBatchService.ineligibility_reasons(product)
         product["quick_batch_eligible"] = not reasons
         product["quick_batch_reason"] = "；".join(reasons)
+        product["analysis"] = (
+            json.loads(str(product["analysis_json"])) if product["analysis_json"] else None
+        )
+        profile = str(product.get("dimension_profile") or "standard")
+        product["dimension_value_1"] = product.get("dimension_length")
+        product["dimension_value_2"] = (
+            product.get("dimension_height")
+            if profile == "round"
+            else product.get("dimension_width")
+        )
+        product["dimension_value_3"] = (
+            None if profile in {"round", "cable"} else product.get("dimension_height")
+        )
+        try:
+            product["dimension_labels"] = json.loads(
+                str(product.get("dimension_labels_json") or '["长","宽","高"]')
+            )
+        except json.JSONDecodeError:
+            product["dimension_labels"] = ["长", "宽", "高"]
     return templates.TemplateResponse(
         request,
         "products.html",
@@ -930,10 +950,15 @@ async def create_product(
     brand: Annotated[str, Form()] = "",
     model_number: Annotated[str, Form()] = "",
     color: Annotated[str, Form()] = "",
-    length: Annotated[float, Form()] = 0,
-    width: Annotated[float, Form()] = 0,
-    height: Annotated[float, Form()] = 0,
-    unit: Annotated[str, Form()] = "cm",
+    dimension_profile: Annotated[str, Form()] = "standard",
+    dimension_value_1: Annotated[str, Form()] = "",
+    dimension_value_2: Annotated[str, Form()] = "",
+    dimension_value_3: Annotated[str, Form()] = "",
+    dimension_unit: Annotated[str, Form()] = "cm",
+    dimension_label_1: Annotated[str, Form()] = "",
+    dimension_label_2: Annotated[str, Form()] = "",
+    dimension_label_3: Annotated[str, Form()] = "",
+    dimension_notes: Annotated[str, Form()] = "",
     user_notes: Annotated[str, Form()] = "",
     images: Annotated[list[UploadFile], File()] = [],
 ) -> RedirectResponse:
@@ -948,7 +973,19 @@ async def create_product(
             (payload, *decode_image(payload, services.settings.catalog_image_max_bytes))
         )
     try:
-        dimensions = ProductDimensions(length=length, width=width, height=height, unit=unit)
+        selection = parse_dimension_selection(
+            {
+                "dimension_profile": dimension_profile,
+                "dimension_value_1": dimension_value_1,
+                "dimension_value_2": dimension_value_2,
+                "dimension_value_3": dimension_value_3,
+                "dimension_unit": dimension_unit,
+                "dimension_label_1": dimension_label_1,
+                "dimension_label_2": dimension_label_2,
+                "dimension_label_3": dimension_label_3,
+                "dimension_notes": dimension_notes,
+            }
+        )
         product_id = services.products.create(
             name.strip(),
             user_notes,
@@ -958,7 +995,7 @@ async def create_product(
             model_number=model_number.strip(),
             color=color.strip(),
         )
-        services.products.set_dimensions(product_id, dimensions)
+        services.products.set_dimension_selection(product_id, selection)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     for index, (payload, mime, width, height, suffix) in enumerate(decoded):

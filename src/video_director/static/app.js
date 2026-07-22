@@ -288,3 +288,61 @@ document.querySelector("[data-folder-clear-dimensions]")?.addEventListener("clic
     input.value = "";
   });
 });
+
+const dimensionProfiles = {
+  standard: { title: "标准长宽高", labels: ["长", "宽", "高"] },
+  round: { title: "圆形产品", labels: ["直径", "高度"] },
+  long_tool: { title: "长柄工具", labels: ["总长", "最大宽度", "最大厚度"] },
+  flat: { title: "扁平产品", labels: ["长", "宽", "厚度"] },
+  bag: { title: "包袋", labels: ["宽", "高", "厚度"] },
+  apparel: { title: "服装", labels: ["衣长", "胸宽", "袖长"] },
+  cable: { title: "线材", labels: ["总长", "线径"] },
+  custom: { title: "自定义尺寸", labels: ["尺寸1", "尺寸2", "尺寸3"] },
+};
+
+document.querySelectorAll("[data-dimension-profile]").forEach((container) => {
+  const select = container.querySelector("[data-dimension-profile-select]");
+  const slots = [...container.querySelectorAll("[data-dimension-slot]")];
+  const summary = container.querySelector("[data-dimension-summary]");
+  const unit = container.querySelector('select[name$="dimension_unit"]');
+
+  const refresh = () => {
+    const profile = dimensionProfiles[select?.value] || dimensionProfiles.standard;
+    const isCustom = select?.value === "custom";
+    slots.forEach((slot, index) => {
+      const customLabel = slot.querySelector("[data-custom-dimension-label]");
+      const value = slot.querySelector("[data-dimension-value]");
+      const hidden = index >= profile.labels.length;
+      slot.hidden = hidden;
+      if (value) value.required = !hidden;
+      if (customLabel) {
+        customLabel.hidden = !isCustom;
+        customLabel.required = isCustom && !hidden;
+      }
+      const label = isCustom ? customLabel?.value.trim() : profile.labels[index];
+      const target = slot.querySelector("[data-dimension-label]");
+      if (target) target.textContent = label || `尺寸${index + 1}`;
+    });
+    const parts = slots
+      .filter((slot) => !slot.hidden)
+      .map((slot, index) => {
+        const customLabel = slot.querySelector("[data-custom-dimension-label]");
+        const label = isCustom ? customLabel?.value.trim() : profile.labels[index];
+        const value = slot.querySelector("[data-dimension-value]")?.value.trim();
+        return label && value ? `${label} ${value} ${unit?.value || "cm"}` : "";
+      })
+      .filter(Boolean);
+    if (summary) {
+      summary.textContent = parts.length
+        ? `${profile.title}：${parts.join("，")}`
+        : "填写尺寸后，AI 会按真实比例设计人物手持和场景构图。";
+    }
+  };
+
+  select?.addEventListener("change", refresh);
+  container.querySelectorAll("input, select").forEach((input) => {
+    input.addEventListener("input", refresh);
+    input.addEventListener("change", refresh);
+  });
+  refresh();
+});

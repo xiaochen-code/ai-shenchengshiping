@@ -217,6 +217,19 @@ svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-
 .analysis-panel summary svg { width: 16px; height: 16px; transition: transform .2s ease; }
 .analysis-panel[open] summary svg { transform: rotate(180deg); }
 .analysis-panel form { display: grid; gap: .7rem; padding-top: .8rem; }
+.product-review-form { gap: 1rem !important; }
+.review-section { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; padding: .85rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.review-section h4 { grid-column: 1 / -1; margin: 0; font-size: .82rem; }
+.dimension-profile-card { display: grid; gap: .75rem; padding: .85rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); }
+.dimension-profile-heading { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: .65rem; }
+.dimension-profile-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
+.dimension-profile-values [hidden] { display: none; }
+.dimension-profile-values [data-custom-dimension-label] { margin-bottom: .35rem; }
+.dimension-profile-values [data-custom-dimension-label][hidden] { display: none; }
+.dimension-preview { margin: 0; padding: .65rem .75rem; border-radius: 9px; color: var(--muted); background: var(--accent-soft); font-size: .72rem; line-height: 1.5; }
+.advanced-json { border-top: 1px solid var(--border); padding-top: .7rem; }
+.advanced-json summary { padding: 0; color: var(--muted); }
+.advanced-json pre { max-height: 240px; overflow: auto; white-space: pre-wrap; padding: .75rem; border-radius: 9px; color: #d7dbff; background: #161824; font-size: .68rem; }
 .field.compact { gap: .38rem; }
 .code-editor { min-height: 240px !important; color: #d0d5dd !important; background: #101828 !important; border-color: #1d2939 !important; font: 500 .68rem/1.55 "SFMono-Regular", Consolas, monospace !important; }
 .mini-empty { margin-top: .7rem; padding: .85rem; border-radius: 9px; color: var(--muted); background: var(--surface-soft); font-size: .7rem; line-height: 1.5; }

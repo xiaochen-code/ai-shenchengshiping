@@ -213,6 +213,46 @@ def test_invalid_review_does_not_partially_update(app_services) -> None:
     assert after["analysis_json"] == before["analysis_json"]
 
 
+def test_products_page_uses_structured_chinese_review(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    app_services.create_confirmed_product("Cup", [png()])
+
+    html = client.get("/products?workspace=1").text
+
+    assert "产品资料与卖点" in html
+    assert "产品类别" in html
+    assert "允许使用的卖点" in html
+    assert 'name="analysis_json"' not in html
+    assert "高级 JSON（仅读）" in html
+    assert "尺寸类型" in html
+
+
+def test_create_product_accepts_round_dimensions(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    response = client.post(
+        "/products",
+        data={
+            "name": "圆盒",
+            "sku": "ROUND-BOX-1",
+            "family_name": "圆盒",
+            "dimension_profile": "round",
+            "dimension_value_1": "10",
+            "dimension_value_2": "5",
+            "dimension_unit": "cm",
+        },
+        files=[("images", ("box.png", png(), "image/png"))],
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    product = app_services.products.find_by_identifier("ROUND-BOX-1")
+    assert product is not None
+    assert product["dimension_profile"] == "round"
+    assert product["dimension_length"] == 10
+    assert product["dimension_width"] == 10
+    assert product["dimension_height"] == 5
+
+
 def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.products.create("Cup", "", sku="NO-SIZE", family_name="Cup")
