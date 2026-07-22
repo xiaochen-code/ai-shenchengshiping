@@ -106,15 +106,6 @@ class StageHandlers:
     def _assert_budget(self) -> None:
         self.settings.assert_budget_profile()
 
-    @staticmethod
-    def _select_paths(paths: list[Path], limit: int) -> list[Path]:
-        if len(paths) <= limit:
-            return paths
-        if limit == 1:
-            return [paths[0]]
-        indexes = [round(index * (len(paths) - 1) / (limit - 1)) for index in range(limit)]
-        return [paths[index] for index in indexes]
-
     def _path(self, run_id: str, artifact_type: str) -> Path | None:
         row = self.artifacts.latest(run_id, artifact_type)
         if row is None:
