@@ -5,8 +5,14 @@ FIXED_RULES = (
     "镜头1、2不得出现目标产品；镜头3首次出现目标产品。",
     "最终视频为9:16 TikTok竖屏、真人实拍质感，按上述文字分镜保持人物、场景和镜头连续性。",
     "生成对白、环境声、音效和音乐；禁止生成字幕、标题、贴纸、角标、信息条或水印。",
-    "以@参考产品图为唯一外观依据，保持结构、比例、颜色、材质、部件、品牌和原有文字。",
+    "以@产品图为唯一外观依据，保持结构、比例、颜色、材质、部件、品牌和原有文字。",
     "不得添加新的屏幕文字，不得使用禁用宣称。",
+)
+
+REFERENCE_RULES = (
+    "参考图1为@画板：人物、服装、场景、光影、构图和镜头连续性以@画板为准。",
+    "参考图2为@产品图：产品结构、比例、颜色、材质、部件、品牌和原有文字以@产品图为准。",
+    "两者冲突时，产品外观和比例以@产品图为最高优先级。",
 )
 
 MAX_VIDEO_PROMPT_CHARS = 1900
@@ -35,19 +41,19 @@ _TIGHT_VIDEO_LIMITS = {
     "creative": 32,
     "character": 48,
     "fixed_scene": 48,
-    "appearance": 100,
+    "appearance": 80,
     "forbidden": 36,
     "scene": 9,
     "framing": 5,
-    "action": 22,
+    "action": 18,
     "camera_move": 7,
     "camera_rhythm": 4,
     "lighting": 7,
-    "dialogue_ms_my": 28,
+    "dialogue_ms_my": 22,
     "dialogue_zh": 6,
-    "sound": 8,
+    "sound": 6,
     "transition": 5,
-    "selling_point": 12,
+    "selling_point": 10,
     "asset_aliases": 16,
 }
 
@@ -175,6 +181,7 @@ def _render_seedance_prompt(
         f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
         f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
     ]
+    lines.extend(REFERENCE_RULES)
     lines.append(
         f"人物设定：{_character_constraint(protagonist, limits['character'])}；"
         "全片保持人物类型与造型一致"
@@ -186,7 +193,7 @@ def _render_seedance_prompt(
             f"禁用宣称：{_compact('；'.join(product.forbidden_claims), limits['forbidden'])}"
         )
     for shot in storyboard.shots:
-        aliases = ",".join(alias for alias in shot.asset_aliases if alias != "@画板") or "无"
+        aliases = ",".join(shot.asset_aliases) or "无"
         lines.append(
             f"镜头{shot.number} {shot.start_seconds:g}-{shot.end_seconds:g}秒｜"
             f"场景:{_compact(shot.scene, limits['scene'])}/"
