@@ -56,6 +56,9 @@ class Database:
             "dimension_width": "REAL",
             "dimension_height": "REAL",
             "dimension_unit": "TEXT",
+            "dimension_profile": "TEXT NOT NULL DEFAULT 'standard'",
+            "dimension_labels_json": "TEXT NOT NULL DEFAULT '[\"\u957f\",\"\u5bbd\",\"\u9ad8\"]'",
+            "dimension_notes": "TEXT NOT NULL DEFAULT ''",
             "archived_at": "TEXT",
         }
         columns = self._columns(connection, "products")

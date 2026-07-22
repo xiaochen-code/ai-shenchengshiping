@@ -9,6 +9,7 @@ from typing import Literal
 
 from video_director.catalog import CatalogRow, ProductDimensions, normalize_identifier
 from video_director.db import Database
+from video_director.dimension_profiles import DimensionSelection, selection_from_stored
 from video_director.models import ProductAnalysis
 from video_director.storage import StoredFile
 
@@ -260,11 +261,21 @@ class ProductRepository:
             if row.dimensions is not None:
                 connection.execute(
                     """UPDATE products SET dimension_length=?,dimension_width=?,
-                       dimension_height=?,dimension_unit=?,analysis_json=NULL,
+                       dimension_height=?,dimension_unit=?,dimension_profile=?,
+                       dimension_labels_json=?,dimension_notes=?,analysis_json=NULL,
                        analysis_status='draft',confirmed_at=NULL,index_status='pending',
                        updated_at=? WHERE id=?""",
-                    (row.dimensions.length, row.dimensions.width, row.dimensions.height,
-                     row.dimensions.unit, timestamp, product_id),
+                    (
+                        row.dimensions.length,
+                        row.dimensions.width,
+                        row.dimensions.height,
+                        row.dimensions.unit,
+                        row.dimension_profile,
+                        json.dumps(row.dimension_labels, ensure_ascii=False),
+                        row.dimension_notes,
+                        timestamp,
+                        product_id,
+                    ),
                 )
             return product_id, created
 
@@ -485,7 +496,8 @@ class ProductRepository:
         with self.db.transaction() as connection:
             changed = connection.execute(
                 """UPDATE products SET dimension_length=?,dimension_width=?,
-                   dimension_height=?,dimension_unit=?,analysis_json=NULL,
+                   dimension_height=?,dimension_unit=?,dimension_profile='standard',
+                   dimension_labels_json='["\u957f","\u5bbd","\u9ad8"]',dimension_notes='',analysis_json=NULL,
                    analysis_status='draft',confirmed_at=NULL,index_status='pending',
                    updated_at=? WHERE id=?""",
                 (
@@ -493,6 +505,32 @@ class ProductRepository:
                     dimensions.width,
                     dimensions.height,
                     dimensions.unit,
+                    now(),
+                    product_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("product not found")
+
+    def set_dimension_selection(
+        self, product_id: str, selection: DimensionSelection
+    ) -> None:
+        dimensions = selection.dimensions
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,dimension_profile=?,
+                   dimension_labels_json=?,dimension_notes=?,analysis_json=NULL,
+                   analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                   updated_at=? WHERE id=?""",
+                (
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    selection.profile,
+                    json.dumps(selection.labels, ensure_ascii=False),
+                    selection.notes,
                     now(),
                     product_id,
                 ),
@@ -591,6 +629,22 @@ class ProductRepository:
         ).fetchone()
         if family is None:
             raise ValueError("product family not found")
+        dimensions = ProductDimensions(
+            length=product["dimension_length"],
+            width=product["dimension_width"],
+            height=product["dimension_height"],
+            unit=product["dimension_unit"],
+        )
+        try:
+            stored_labels = tuple(json.loads(str(product["dimension_labels_json"])))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            stored_labels = ("长", "宽", "高")
+        selection = selection_from_stored(
+            dimensions,
+            str(product["dimension_profile"]),
+            stored_labels,  # type: ignore[arg-type]
+            str(product["dimension_notes"]),
+        )
         return {
             "id": product["id"],
             "family_id": product["family_id"],
@@ -608,11 +662,15 @@ class ProductRepository:
             "user_notes": product["user_notes"],
             "analysis": json.loads(str(product["analysis_json"])),
             "dimensions": {
-                "length": product["dimension_length"],
-                "width": product["dimension_width"],
-                "height": product["dimension_height"],
-                "unit": product["dimension_unit"],
+                "length": dimensions.length,
+                "width": dimensions.width,
+                "height": dimensions.height,
+                "unit": dimensions.unit,
             },
+            "dimension_profile": selection.profile,
+            "dimension_labels": list(selection.labels),
+            "dimension_notes": selection.notes,
+            "dimension_summary": selection.summary,
             "confirmed_at": product["confirmed_at"],
         }
 
