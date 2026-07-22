@@ -18,6 +18,23 @@ def png() -> bytes:
     return output.getvalue()
 
 
+def create_completed_run_for_editing(app_services, *, with_video: bool = True) -> str:
+    product_id = app_services.create_confirmed_product("Edit Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
+    with app_services.db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='completed' WHERE id=?", (run_id,))
+    if with_video:
+        stored = app_services.store.atomic_write(
+            Path("runs") / run_id / "final.mp4", b"video"
+        )
+        app_services.artifacts.add(
+            run_id, "validate_media", "final.mp4", stored, "video/mp4"
+        )
+    return run_id
+
+
 class FakeOpenAI:
     def embed(self, texts):
         return [[0.1, 0.2, 0.3] for _ in texts]
@@ -255,6 +272,46 @@ def test_run_pages_display_creation_time_in_beijing_timezone(app_services) -> No
 
     assert "2026-07-23 02:30" in client.get("/runs").text
     assert "2026-07-23 02:30" in client.get(f"/runs/{run_id}").text
+
+
+def test_completed_run_can_be_marked_for_editing_and_shows_in_list(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    run_id = create_completed_run_for_editing(app_services)
+
+    response = client.post(f"/runs/{run_id}/edit-later", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/runs/{run_id}"
+    assert app_services.runs.get(run_id)["edit_later_at"] is not None
+    assert "已标记待剪辑" in client.get(f"/runs/{run_id}").text
+    assert "待剪辑" in client.get("/runs").text
+
+
+def test_edit_later_marker_can_be_cleared_manually(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    run_id = create_completed_run_for_editing(app_services)
+    app_services.runs.mark_edit_later(run_id)
+
+    response = client.post(
+        f"/runs/{run_id}/edit-later/clear", follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert app_services.runs.get(run_id)["edit_later_at"] is None
+    assert "待会下载剪辑" in client.get(f"/runs/{run_id}").text
+
+
+def test_non_completed_run_cannot_be_marked_for_editing(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Queued Cup", [png()])
+    run_id = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
+
+    response = client.post(f"/runs/{run_id}/edit-later")
+
+    assert response.status_code == 409
+    assert app_services.runs.get(run_id)["edit_later_at"] is None
 
 
 def test_create_product_accepts_round_dimensions(app_services) -> None:

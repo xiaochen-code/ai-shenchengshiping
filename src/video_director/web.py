@@ -1261,6 +1261,26 @@ def run_video(request: Request, run_id: str) -> FileResponse:
     )
 
 
+@router.post("/runs/{run_id}/edit-later")
+def mark_run_edit_later(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.mark_edit_later(run_id)
+    except ValueError as error:
+        if str(error) == "run not found":
+            raise HTTPException(404, "任务不存在") from error
+        raise HTTPException(409, "只能标记已生成成片的任务") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/edit-later/clear")
+def clear_run_edit_later(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.clear_edit_later(run_id)
+    except ValueError as error:
+        raise HTTPException(404, "任务不存在") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
 @router.post("/runs/{run_id}/retry")
 def retry_run(request: Request, run_id: str) -> RedirectResponse:
     try:

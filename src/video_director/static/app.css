@@ -1985,6 +1985,22 @@ body::after { display: none; }
 .handbook-errors dd { margin: 0; }
 .handbook-footer { border-top: 1px solid var(--border); }
 
+.edit-later-badge {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  margin-top: .35rem;
+  padding: .2rem .55rem;
+  border: 1px solid rgba(54, 32, 255, .2);
+  border-radius: 999px;
+  background: #f0efff;
+  color: var(--accent);
+  font-size: .7rem;
+  font-weight: 800;
+}
+.edit-later-form { margin-top: .7rem; }
+.edit-later-active { border-color: rgba(54, 32, 255, .25); background: #f0efff; color: var(--accent); }
+
 @media (max-width: 620px) {
   .handbook-dialog { width: calc(100vw - 1rem); max-height: calc(100vh - 1rem); }
   .handbook-shell { max-height: calc(100vh - 1rem); }

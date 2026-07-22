@@ -93,6 +93,15 @@
         <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
         下载 MP4 成片
       </a>
+      {% if run.edit_later_at %}
+      <form class="edit-later-form" method="post" action="/runs/{{ run.id }}/edit-later/clear">
+        <button class="button button-secondary button-full edit-later-active" type="submit">✓ 已标记待剪辑·点击取消</button>
+      </form>
+      {% else %}
+      <form class="edit-later-form" method="post" action="/runs/{{ run.id }}/edit-later">
+        <button class="button button-secondary button-full" type="submit">待会下载剪辑</button>
+      </form>
+      {% endif %}
     </section>
     {% elif run.status == 'cancelled' %}
     <section class="waiting-card stopped-card">
