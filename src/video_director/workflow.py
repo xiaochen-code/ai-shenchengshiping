@@ -324,26 +324,30 @@ class StageHandlers:
             self.runs.set_external_task(run_id, existing)
             return
         prompt = self._path(run_id, "seedance-prompt.txt")
+        board = self._path(run_id, "board.png")
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if prompt is None or snapshot_path is None:
+        if prompt is None or board is None or snapshot_path is None:
             raise RuntimeError("Seedance inputs missing")
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
-        product_images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
-        product_images = self._select_paths(
-            product_images,
-            max(0, self.settings.seedance_reference_image_limit - 1),
-        )
+        if not snapshot["images"]:
+            raise RuntimeError("Seedance product image missing")
+        product_image = self.store.resolve(Path(snapshot["images"][0]["path"]))
         content: list[dict[str, object]] = [
-            {"type": "text", "text": prompt.read_text(encoding="utf-8")}
-        ]
-        content.extend(
+            {
+                "type": "text",
+                "text": prompt.read_text(encoding="utf-8"),
+            },
             {
                 "type": "image_url",
-                "image_url": {"url": self._data_url(path)},
+                "image_url": {"url": self._data_url(board)},
                 "role": "reference_image",
-            }
-            for path in product_images
-        )
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": self._data_url(product_image)},
+                "role": "reference_image",
+            },
+        ]
         request = {
             "content": content,
             "duration": self.settings.seedance_duration_seconds,

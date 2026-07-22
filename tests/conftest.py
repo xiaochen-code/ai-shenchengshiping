@@ -15,9 +15,9 @@ from video_director.web import build_services
 FIXTURE_VIDEO = Path(__file__).parent / "fixtures" / "seedance-sample.mp4"
 
 
-def png() -> bytes:
+def png(color: str = "white") -> bytes:
     output = BytesIO()
-    Image.new("RGB", (64, 64), "white").save(output, format="PNG")
+    Image.new("RGB", (64, 64), color).save(output, format="PNG")
     return output.getvalue()
 
 
@@ -108,7 +108,7 @@ class FakeOpenAI:
 
     def generate_board(self, prompt, image_paths):
         self.board_image_paths = list(image_paths)
-        return png()
+        return png("blue")
 
 
 class FakeSeedance:
