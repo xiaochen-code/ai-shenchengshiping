@@ -289,6 +289,13 @@ document.querySelector("[data-folder-clear-dimensions]")?.addEventListener("clic
   });
 });
 
+document.querySelector("[data-folder-profile]")?.addEventListener("change", (event) => {
+  document.querySelectorAll("[data-folder-profile-select]").forEach((select) => {
+    select.value = event.target.value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+});
+
 const dimensionProfiles = {
   standard: { title: "标准长宽高", labels: ["长", "宽", "高"] },
   round: { title: "圆形产品", labels: ["直径", "高度"] },

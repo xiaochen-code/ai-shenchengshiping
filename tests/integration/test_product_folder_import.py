@@ -87,6 +87,27 @@ def test_confirm_rejects_partial_dimensions_without_writes(local_system) -> None
     assert "尺寸" in str(result.items[0]["message"])
 
 
+def test_folder_import_persists_round_profile(local_system) -> None:
+    importer = local_system.services.product_folder_importer
+    session = importer.preview(folder_zip())
+    row = session.rows[0]
+    result = importer.confirm(
+        session.id,
+        [{
+            "row_id": row["row_id"], "name": "圆盒", "sku": "ROUND-1",
+            "dimension_profile": "round", "dimension_value_1": "10",
+            "dimension_value_2": "5", "dimension_value_3": "", "dimension_unit": "cm",
+            "main_image_sha256": row["main_image_sha256"], "removed": False,
+        }],
+    )
+
+    product = local_system.services.products.get(str(result.items[0]["product_id"]))
+    assert product["dimension_profile"] == "round"
+    assert product["dimension_length"] == 10
+    assert product["dimension_width"] == 10
+    assert product["dimension_height"] == 5
+
+
 def test_folder_preview_route_renders_editable_rows_and_keeps_table_fallback(local_system) -> None:
     client = TestClient(create_app(local_system.services))
     response = client.post(
@@ -96,7 +117,8 @@ def test_folder_preview_route_renders_editable_rows_and_keeps_table_fallback(loc
 
     assert response.status_code == 200
     assert "SKU-1" in response.text and "水杯" in response.text
-    assert 'name="length__' in response.text
+    assert 'name="dimension_profile__' in response.text
+    assert 'name="dimension_value_1__' in response.text
     assert 'name="main_image_sha256__' in response.text
     assert "使用表格导入" in response.text
     assert 'action="/products/import"' in response.text

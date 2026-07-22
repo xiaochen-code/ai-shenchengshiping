@@ -40,6 +40,11 @@ def test_xlsx_template_contains_exact_headers() -> None:
             "宽度",
             "高度",
             "尺寸单位",
+            "尺寸类型",
+            "尺寸名称1",
+            "尺寸名称2",
+            "尺寸名称3",
+            "尺寸说明",
             "系列共用卖点",
         "系列禁用声明",
         "别名",
@@ -61,6 +66,27 @@ def test_minimal_csv_defaults_optional_catalog_fields() -> None:
     assert rows[0].family_name == "粉色吹风机"
     assert rows[0].variant_attributes == {}
     assert rows[0].image_refs == ["HD-PINK-01__01.png"]
+    assert rows[0].dimension_profile == "standard"
+    assert rows[0].dimension_labels == ["长", "宽", "高"]
+
+
+def test_round_csv_expands_diameter_and_allows_blank_third_value() -> None:
+    payload = (
+        "SKU,产品名称,长度,宽度,高度,尺寸单位,尺寸类型\n"
+        "ROUND-1,圆盒,10,5,,cm,round\n"
+    ).encode("utf-8-sig")
+
+    rows, issues = parse_catalog_file("round.csv", payload, 20_000_000, 2000)
+
+    assert issues == []
+    assert rows[0].dimension_profile == "round"
+    assert rows[0].dimension_labels == ["直径", "直径", "高度"]
+    assert rows[0].dimensions.model_dump() == {
+        "length": 10.0,
+        "width": 10.0,
+        "height": 5.0,
+        "unit": "cm",
+    }
 
 
 def test_minimal_xlsx_catalog_parses() -> None:
@@ -110,6 +136,15 @@ def test_simple_template_is_directly_uploadable() -> None:
         "SKU",
         "产品名称",
         "图片",
+        "长度",
+        "宽度",
+        "高度",
+        "尺寸单位",
+        "尺寸类型",
+        "尺寸名称1",
+        "尺寸名称2",
+        "尺寸名称3",
+        "尺寸说明",
     ]
     assert workbook.sheetnames == ["产品目录", "说明"]
     rows, issues = parse_catalog_file("catalog.xlsx", payload, 20_000_000, 2000)

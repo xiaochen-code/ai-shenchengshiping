@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from video_director.catalog_images import ImageZipLimits
-from video_director.catalog import ProductDimensions, normalize_identifier
+from video_director.catalog import normalize_identifier
+from video_director.dimension_profiles import DimensionSelection, parse_dimension_selection
 from video_director.importers.product_folders import parse_product_folder_zip
 from video_director.repos import ProductRepository
 from video_director.storage import ArtifactStore
@@ -142,7 +143,7 @@ class ProductFolderImporter:
                 normalized_sku = normalize_identifier(sku) if sku else ""
                 if normalized_sku and normalized_sku in used_skus:
                     raise ValueError("SKU 在本次导入中重复")
-                dimensions = self._dimensions(edit)
+                selection = self._dimension_selection(edit)
                 images = list(row["images"])  # type: ignore[arg-type]
                 if not images:
                     raise ValueError("至少需要一张有效产品图片")
@@ -152,7 +153,7 @@ class ProductFolderImporter:
                 if normalized_sku:
                     used_skus.add(normalized_sku)
                 product_id = self._create_product(
-                    session_id, name, sku, dimensions, images, main_sha
+                    session_id, name, sku, selection, images, main_sha
                 )
                 results.append(
                     {"row_id": row_id, "status": "created", "message": "", "product_id": product_id}
@@ -164,25 +165,23 @@ class ProductFolderImporter:
         return ProductFolderImportResult(session_id, tuple(results))
 
     @staticmethod
-    def _dimensions(edit: dict[str, object]) -> ProductDimensions:
-        values = [str(edit.get(key, "")).strip() for key in ("length", "width", "height")]
-        unit = str(edit.get("unit", "")).strip().lower()
-        if not all(values) or not unit:
-            raise ValueError("长度、宽度、高度和尺寸单位必须完整填写")
-        try:
-            return ProductDimensions(
-                length=float(values[0]), width=float(values[1]),
-                height=float(values[2]), unit=unit,
-            )
-        except ValueError as error:
-            raise ValueError("尺寸必须是正数，单位仅支持 cm 或 mm") from error
+    def _dimension_selection(edit: dict[str, object]) -> DimensionSelection:
+        if "dimension_profile" not in edit:
+            edit = edit | {
+                "dimension_profile": "standard",
+                "dimension_value_1": edit.get("length", ""),
+                "dimension_value_2": edit.get("width", ""),
+                "dimension_value_3": edit.get("height", ""),
+                "dimension_unit": edit.get("unit", ""),
+            }
+        return parse_dimension_selection(edit)
 
     def _create_product(
         self,
         session_id: str,
         name: str,
         sku: str,
-        dimensions: ProductDimensions,
+        selection: DimensionSelection,
         images: list[dict[str, object]],
         main_sha: str,
     ) -> str:
@@ -191,7 +190,7 @@ class ProductFolderImporter:
         )
         written: list[Path] = []
         try:
-            self.products.set_dimensions(product_id, dimensions)
+            self.products.set_dimension_selection(product_id, selection)
             ordered = sorted(
                 images,
                 key=lambda image: (str(image["sha256"]) != main_sha, str(image["path"]).casefold()),

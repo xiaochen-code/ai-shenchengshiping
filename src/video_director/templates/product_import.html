@@ -35,18 +35,19 @@
   <input type="hidden" name="session_id" value="{{ folder_preview.id }}">
   <div class="folder-bulk-actions">
     <strong>统一补充并确认</strong>
+    <label>全部尺寸类型 <select data-folder-profile><option value="standard">标准长宽高</option><option value="round">圆形产品</option><option value="long_tool">长柄工具</option><option value="flat">扁平</option><option value="bag">包袋</option><option value="apparel">服装</option><option value="cable">线材</option><option value="custom">自定义</option></select></label>
     <button class="button button-ghost" type="button" data-folder-unit="cm">全部单位 cm</button>
     <button class="button button-ghost" type="button" data-folder-clear-dimensions>清空尺寸</button>
   </div>
   <div class="table-scroll"><table class="import-table folder-preview-table">
-    <thead><tr><th>主图</th><th>产品名称 / SKU</th><th>图片</th><th>长 × 宽 × 高</th><th>单位</th><th>状态</th><th>操作</th></tr></thead>
+    <thead><tr><th>主图</th><th>产品名称 / SKU</th><th>图片</th><th>尺寸类型与数值</th><th>单位</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>{% for row in folder_preview.rows %}
       <tr data-folder-row class="{% if row.errors %}row-error{% endif %}">
         <td><img class="product-thumbnail" src="/products/import/previews/{{ folder_preview.id }}/images/{{ row.main_image_sha256 }}" alt="{{ row.name }}"></td>
         <td><label class="field"><span>名称</span><input name="name__{{ row.row_id }}" value="{{ row.name }}" required></label><label class="field"><span>SKU</span><input name="sku__{{ row.row_id }}" value="{{ row.sku }}"></label></td>
         <td>{{ row.images|length }} 张<select name="main_image_sha256__{{ row.row_id }}" aria-label="选择主图">{% for image in row.images %}<option value="{{ image.sha256 }}"{% if image.sha256 == row.main_image_sha256 %} selected{% endif %}>{{ image.path }}</option>{% endfor %}</select></td>
-        <td class="dimension-cell"><input type="number" min="0.000001" step="any" name="length__{{ row.row_id }}" placeholder="长"><input type="number" min="0.000001" step="any" name="width__{{ row.row_id }}" placeholder="宽"><input type="number" min="0.000001" step="any" name="height__{{ row.row_id }}" placeholder="高"></td>
-        <td><select name="unit__{{ row.row_id }}" data-folder-unit-select><option value="cm">cm</option><option value="mm">mm</option></select></td>
+        <td class="dimension-cell" data-dimension-profile><select name="dimension_profile__{{ row.row_id }}" data-dimension-profile-select data-folder-profile-select><option value="standard">标准长宽高</option><option value="round">圆形</option><option value="long_tool">长柄工具</option><option value="flat">扁平</option><option value="bag">包袋</option><option value="apparel">服装</option><option value="cable">线材</option><option value="custom">自定义</option></select>{% for index in range(1,4) %}<label data-dimension-slot="{{ index }}"><span data-dimension-label>{{ ['长','宽','高'][index-1] }}</span><input name="dimension_label_{{ index }}__{{ row.row_id }}" data-custom-dimension-label hidden><input type="number" min="0.000001" step="any" name="dimension_value_{{ index }}__{{ row.row_id }}" data-dimension-value></label>{% endfor %}<input name="dimension_notes__{{ row.row_id }}" placeholder="尺寸说明（可选）"><small data-dimension-summary></small></td>
+        <td><select name="dimension_unit__{{ row.row_id }}" data-folder-unit-select><option value="cm">cm</option><option value="mm">mm</option></select></td>
         <td>{% for error in row.errors %}<small class="batch-error">{{ error }}</small>{% endfor %}{% for warning in row.warnings %}<small>{{ warning }}</small>{% endfor %}{% if not row.errors %}<span class="status-badge status-confirmed">待确认</span>{% endif %}</td>
         <td><label><input type="checkbox" name="removed__{{ row.row_id }}" value="1"> 移除此行</label></td>
       </tr>

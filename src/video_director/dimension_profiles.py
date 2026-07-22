@@ -41,9 +41,9 @@ def _number(value: object, label: str) -> float:
     try:
         result = float(str(value).strip())
     except (TypeError, ValueError) as error:
-        raise ValueError(f"{label}必须是正数") from error
+        raise ValueError(f"尺寸“{label}”必须是正数") from error
     if not math.isfinite(result) or result <= 0:
-        raise ValueError(f"{label}必须是正数")
+        raise ValueError(f"尺寸“{label}”必须是正数")
     return result
 
 
