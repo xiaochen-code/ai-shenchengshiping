@@ -101,6 +101,29 @@ class FakeOpenAIClient:
         self.images = FakeImages()
 
 
+class TruncatedCreativeResponses(FakeResponses):
+    def __init__(self, *, always_truncated: bool = False) -> None:
+        super().__init__()
+        self.call_count = 0
+        self.always_truncated = always_truncated
+
+    def parse(self, **kwargs):
+        self.call_count += 1
+        if self.call_count == 1 or self.always_truncated:
+            CreativePlan.model_validate_json('{"hook":"unfinished')
+        return super().parse(**kwargs)
+
+
+class InvalidCreativeResponses(FakeResponses):
+    def __init__(self) -> None:
+        super().__init__()
+        self.call_count = 0
+
+    def parse(self, **kwargs):
+        self.call_count += 1
+        CreativePlan.model_validate({})
+
+
 def test_openai_provider_uses_strict_parse_and_bounded_inputs(tmp_path) -> None:
     settings = Settings(
         data_dir=tmp_path,
@@ -120,7 +143,7 @@ def test_openai_provider_uses_strict_parse_and_bounded_inputs(tmp_path) -> None:
 
     assert result.theme == "daily ease"
     assert client.responses.kwargs["text_format"] is CreativePlan
-    assert client.responses.kwargs["max_output_tokens"] == 1600
+    assert client.responses.kwargs["max_output_tokens"] == 3000
     content = client.responses.kwargs["input"][0]["content"]
     images = [item for item in content if item["type"] == "input_image"]
     assert len(images) == 1
@@ -141,6 +164,57 @@ def test_openai_provider_gives_storyboard_a_larger_output_budget(tmp_path) -> No
 
     assert len(result.shots) == 8
     assert client.responses.kwargs["max_output_tokens"] == 4000
+
+
+def test_openai_provider_retries_one_truncated_creative_plan(tmp_path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        openai_api_key=SecretStr("openai"),
+        ark_api_key=SecretStr("ark"),
+        _env_file=None,
+    )
+    client = FakeOpenAIClient()
+    client.responses = TruncatedCreativeResponses()
+    provider = OpenAIProvider(settings, client)
+
+    result = provider.structured(CreativePlan, "rules", "product", [])
+
+    assert result.theme == "daily ease"
+    assert client.responses.call_count == 2
+
+
+def test_openai_provider_does_not_retry_non_eof_validation_error(tmp_path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        openai_api_key=SecretStr("openai"),
+        ark_api_key=SecretStr("ark"),
+        _env_file=None,
+    )
+    client = FakeOpenAIClient()
+    client.responses = InvalidCreativeResponses()
+    provider = OpenAIProvider(settings, client)
+
+    with pytest.raises(ValueError, match="validation errors for CreativePlan"):
+        provider.structured(CreativePlan, "rules", "product", [])
+
+    assert client.responses.call_count == 1
+
+
+def test_openai_provider_stops_after_second_truncated_creative_plan(tmp_path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        openai_api_key=SecretStr("openai"),
+        ark_api_key=SecretStr("ark"),
+        _env_file=None,
+    )
+    client = FakeOpenAIClient()
+    client.responses = TruncatedCreativeResponses(always_truncated=True)
+    provider = OpenAIProvider(settings, client)
+
+    with pytest.raises(ValueError, match="EOF while parsing"):
+        provider.structured(CreativePlan, "rules", "product", [])
+
+    assert client.responses.call_count == 2
 
 
 def test_openai_board_edits_one_bounded_product_reference(tmp_path) -> None:

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     openai_reasoning_model: str = "gpt-5.6-luna"
     openai_reasoning_effort: str = "none"
     openai_max_output_tokens: int = Field(default=1600, ge=256, le=4000)
+    openai_creative_plan_max_output_tokens: int = Field(default=3000, ge=1600, le=4000)
     openai_storyboard_max_output_tokens: int = Field(default=4000, ge=1600, le=4000)
     openai_vision_detail: str = "low"
     openai_vision_image_limit: int = Field(default=1, ge=1, le=9)
@@ -155,6 +156,7 @@ class Settings(BaseSettings):
             and self.seedance_duration_seconds == 15
             and self.openai_reasoning_model == "gpt-5.6-luna"
             and self.openai_reasoning_effort in {"none", "low"}
+            and self.openai_creative_plan_max_output_tokens == 3000
             and self.openai_storyboard_max_output_tokens == 4000
             and self.openai_vision_detail == "low"
             and self.openai_vision_image_limit == 1
