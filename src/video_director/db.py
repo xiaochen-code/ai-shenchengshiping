@@ -157,6 +157,7 @@ class Database:
             "runs": {
                 "character_prompt": "TEXT NOT NULL DEFAULT ''",
                 "fixed_scene_prompt": "TEXT NOT NULL DEFAULT ''",
+                "edit_later_at": "TEXT",
             },
             "batches": {
                 "consecutive_failure_count": "INTEGER NOT NULL DEFAULT 0",

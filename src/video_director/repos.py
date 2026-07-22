@@ -782,6 +782,28 @@ class RunRepository:
             rows = connection.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
         return [dict(row) for row in rows]
 
+    def mark_edit_later(self, run_id: str) -> None:
+        with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] not in {"completed", "completed_with_warnings"}:
+                raise ValueError("run has no completed video")
+            connection.execute(
+                "UPDATE runs SET edit_later_at=COALESCE(edit_later_at, ?) WHERE id=?",
+                (now(), run_id),
+            )
+
+    def clear_edit_later(self, run_id: str) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE runs SET edit_later_at=NULL WHERE id=?", (run_id,)
+            ).rowcount
+        if changed != 1:
+            raise ValueError("run not found")
+
     def list_stages(self, run_id: str) -> list[dict[str, object]]:
         with self.db.connect() as connection:
             rows = connection.execute(

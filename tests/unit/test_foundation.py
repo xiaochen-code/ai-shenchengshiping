@@ -199,6 +199,39 @@ def test_cancel_marks_run_and_unfinished_stages_cancelled(tmp_path: Path) -> Non
     assert {stage["status"] for stage in runs.list_stages(run_id)} == {"cancelled"}
 
 
+def test_completed_run_can_be_marked_and_cleared_for_later_editing(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    product_id = ProductRepository(db).create("Cup", "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, {}, "")
+    with db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='completed' WHERE id=?", (run_id,))
+
+    runs.mark_edit_later(run_id)
+    first_mark = runs.get(run_id)["edit_later_at"]
+    runs.mark_edit_later(run_id)
+
+    assert first_mark is not None
+    assert runs.get(run_id)["edit_later_at"] == first_mark
+
+    runs.clear_edit_later(run_id)
+    runs.clear_edit_later(run_id)
+
+    assert runs.get(run_id)["edit_later_at"] is None
+
+
+def test_active_run_cannot_be_marked_for_later_editing(tmp_path: Path) -> None:
+    db = Database(tmp_path / "app.db")
+    db.migrate()
+    product_id = ProductRepository(db).create("Cup", "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, {}, "")
+
+    with pytest.raises(ValueError, match="no completed video"):
+        runs.mark_edit_later(run_id)
+
+
 def test_stage_completion_after_cancel_does_not_advance(tmp_path: Path) -> None:
     db = Database(tmp_path / "app.db")
     db.migrate()

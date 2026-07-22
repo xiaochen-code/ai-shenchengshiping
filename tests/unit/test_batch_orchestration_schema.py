@@ -19,6 +19,12 @@ def test_variant_prompt_and_circuit_columns_exist(local_system) -> None:
     assert "terminal_counted_at" in item_columns
 
 
+def test_run_edit_later_column_exists(local_system) -> None:
+    with local_system.services.db.connect() as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+    assert "edit_later_at" in columns
+
+
 def test_run_creation_trims_prompt_snapshots(tmp_path: Path) -> None:
     database = Database(tmp_path / "app.db")
     database.migrate()

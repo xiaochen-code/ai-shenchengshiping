@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS runs (
     video_url TEXT,
     error_code TEXT,
     error_message TEXT,
+    edit_later_at TEXT,
     created_at TEXT NOT NULL,
     completed_at TEXT
 );
