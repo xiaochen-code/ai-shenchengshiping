@@ -22,6 +22,8 @@ _DEFAULT_VIDEO_LIMITS = {
     "character": 72,
     "fixed_scene": 72,
     "appearance": 150,
+    "scale": 90,
+    "allowed": 72,
     "forbidden": 64,
     "scene": 12,
     "framing": 8,
@@ -42,6 +44,8 @@ _TIGHT_VIDEO_LIMITS = {
     "character": 48,
     "fixed_scene": 48,
     "appearance": 80,
+    "scale": 50,
+    "allowed": 42,
     "forbidden": 36,
     "scene": 9,
     "framing": 5,
@@ -104,6 +108,8 @@ def compile_board_prompt(
         f"【新使用场景线】{plan.usage_scenario}",
         f"【用户痛点】{'；'.join(plan.pain_points)}",
         f"【产品卖点】{'；'.join(plan.selling_points)}",
+        f"【已确认可用卖点】{'；'.join(product.allowed_selling_points)}",
+        f"【禁止宣称】{'；'.join(product.forbidden_claims) or '无'}",
         f"【主题/剧情】{plan.theme}；{plan.plot}",
         f"【主角设定】{protagonist}",
         f"【场景】{'；'.join(plan.locations)}",
@@ -180,6 +186,8 @@ def _render_seedance_prompt(
         f"创意偏好：{_compact(creative_request, limits['creative'])}",
         f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
         f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
+        f"产品尺寸与比例：{_compact('；'.join(product.scale_constraints), limits['scale'])}",
+        f"允许卖点：{_compact('；'.join(product.allowed_selling_points), limits['allowed'])}",
     ]
     lines.extend(REFERENCE_RULES)
     lines.append(

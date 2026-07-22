@@ -167,6 +167,8 @@ def test_fixed_rules_are_appended_after_creative_content() -> None:
     assert "人物、服装、场景、光影、构图和镜头连续性以@画板为准" in prompt
     assert "产品外观和比例以@产品图为最高优先级" in prompt
     assert "素材:@画板,@产品图" in prompt
+    assert "允许卖点：easy to carry" in prompt
+    assert "产品尺寸与比例：人物手持时保持约25厘米长度的真实比例" in prompt
     assert "@参考产品图" not in prompt
 
 

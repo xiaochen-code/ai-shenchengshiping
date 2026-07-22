@@ -179,8 +179,7 @@ class StageHandlers:
                     f"产品词：{snapshot['name']}",
                     "已确认产品事实："
                     + json.dumps(snapshot["analysis"], ensure_ascii=False, separators=(",", ":")),
-                    "产品尺寸（权威事实）："
-                    + json.dumps(snapshot["dimensions"], ensure_ascii=False, separators=(",", ":")),
+                    f"产品尺寸（权威事实）：{snapshot.get('dimension_summary') or json.dumps(snapshot['dimensions'], ensure_ascii=False, separators=(',', ':'))}",
                     f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
                     *prompt_controls,
                 ]
@@ -248,9 +247,10 @@ class StageHandlers:
         snapshot_path = self._path(run_id, "input-snapshot.json")
         if snapshot_path is None:
             raise RuntimeError("storyboard input snapshot missing")
-        dimensions_text = "产品尺寸（权威事实）：" + json.dumps(
-            json.loads(snapshot_path.read_text(encoding="utf-8"))["dimensions"],
-            ensure_ascii=False,
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        dimensions_text = "产品尺寸（权威事实）：" + str(
+            snapshot.get("dimension_summary")
+            or json.dumps(snapshot["dimensions"], ensure_ascii=False)
         )
         run = self.runs.get(run_id)
         storyboard = self.openai.structured(

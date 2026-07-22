@@ -1,12 +1,17 @@
+import json
 from pathlib import Path
 
 from video_director.catalog import ProductDimensions
+from video_director.dimension_profiles import selection_from_stored
 from video_director.models import ProductAnalysis
 
-PRODUCT_RULES = """Analyze only visible facts and explicit user notes.
-Never invent capacity, certifications, leak resistance, insulation, medical effects,
-materials or functions. Put uncertain claims in forbidden_claims. Preserve visible shape,
-proportions, colors, parts, packaging and existing brand text in appearance_lock."""
+PRODUCT_RULES = """只分析图片中可见事实和用户明确提供的资料。
+所有供用户审核的内容默认使用简体中文；品牌、型号和图片中可见文字保留原文。
+不得编造容量、认证、防漏、保温、医疗效果、材质或功能。
+allowed_selling_points 只能包含图片、用户事实或已确认资料可支持的卖点；
+不确定或不可支持的内容写入 forbidden_claims。
+保持可见外形、比例、颜色、部件、包装和原有品牌文字。
+尺寸标签必须使用输入中的中文语义，不得擅自改回长、宽、高。"""
 
 
 class ProductService:
@@ -24,15 +29,26 @@ class ProductService:
             height=product["dimension_height"],
             unit=product["dimension_unit"],
         )
-        size = f"{dimensions.length:g} × {dimensions.width:g} × {dimensions.height:g} {dimensions.unit}"
+        try:
+            labels = tuple(json.loads(str(product.get("dimension_labels_json") or "[]")))
+        except json.JSONDecodeError:
+            labels = ("长", "宽", "高")
+        selection = selection_from_stored(
+            dimensions,
+            str(product.get("dimension_profile") or "standard"),
+            labels,  # type: ignore[arg-type]
+            str(product.get("dimension_notes") or ""),
+        )
         result = self.openai.structured(
             ProductAnalysis,
             PRODUCT_RULES,
-            f"Product name: {product['name']}\nUser notes: {product['user_notes']}\n"
-            f"Product dimensions (authoritative; return unchanged): {size}",
+            f"产品名称：{product['name']}\n用户事实与禁用声明：{product['user_notes']}\n"
+            f"产品尺寸（权威事实，数值原样返回）：{selection.summary}\n"
+            f"比例约束：{selection.scale_constraint}",
             image_paths,
         )
         if result.dimensions != dimensions:
             raise ValueError("AI 返回的产品尺寸与用户填写不一致")
+        result = result.model_copy(update={"scale_constraints": [selection.scale_constraint]})
         self.products.save_analysis(product_id, result)
         return result
