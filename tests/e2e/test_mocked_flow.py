@@ -127,9 +127,14 @@ def test_character_preference_stays_soft_without_safety_rewrite(
 
     creative_text = local_system.openai.structured_calls[0][2]
     storyboard_text = local_system.openai.structured_calls[1][2]
+    creative_instructions = local_system.openai.structured_calls[0][1]
+    storyboard_instructions = local_system.openai.structured_calls[1][1]
     assert f"人物偏好：{raw_character}" in creative_text
     assert "可为真人成片兼容性、安全性和一致性进行调整" not in creative_text
     assert "明确的成年真人描述" not in local_system.openai.structured_calls[0][1]
+    assert "保留人物类型、服装、头巾等核心可见特征" in creative_instructions
+    assert "禁止眼睛、五官或正脸大特写" in storyboard_instructions
+    assert "允许自然说话和微笑" in storyboard_instructions
     assert "用户硬约束" not in creative_text
     assert "不得改写" not in creative_text
     assert "固定场景：明亮客厅" in creative_text
@@ -149,6 +154,8 @@ def test_character_preference_stays_soft_without_safety_rewrite(
     assert raw_character not in seedance_text
     assert "【主角设定】young Malaysian commuter" in board_text
     assert "人物设定：young Malaysian commuter" in seedance_text
+    assert "真人中景、侧面、肩后、半身裁切和手部操作" in seedance_text
+    assert "禁止眼睛、五官或正脸大特写" in seedance_text
     assert "【固定场景】明亮客厅" in board_text
     assert "固定场景：明亮客厅" in seedance_text
     assert local_system.seedance_create_calls == 1
