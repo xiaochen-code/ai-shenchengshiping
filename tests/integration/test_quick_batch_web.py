@@ -45,9 +45,15 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     assert "单独创意偏好" in page.text
     assert "每个产品生成数量" in page.text
     assert "统一人物" in page.text
-    assert "30至40岁的虚构马来西亚穆斯林成年女性" in page.text
-    assert "真人电商广告摄影质感" in page.text
-    assert "禁止卡通" in page.text
+    for phrase in (
+        "30至40岁的马来西亚成年女性",
+        "素色端庄头巾",
+        "面容成熟自然",
+        "真人电商广告摄影风格",
+    ):
+        assert phrase in page.text
+    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
+        assert phrase not in page.text
     assert "穆斯林卡通女性" not in page.text
     assert "统一固定场景" in page.text
     assert f'name="variant_count__{product_id}"' in page.text

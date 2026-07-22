@@ -61,11 +61,10 @@ router = APIRouter()
 XLSX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
-OPTIONAL_MUSLIM_WOMAN_PROMPT = (
-    "一名30至40岁的虚构马来西亚穆斯林成年女性，真实自然的成年人面部比例，"
-    "佩戴纯色端庄头巾，穿现代简洁长袖日常服装，亲切自信，动作自然，"
-    "真人电商广告摄影质感。人物可以随机生成，不模仿任何真实人物或名人。"
-    "禁止卡通、动漫、插画、幼态或未成年人外貌。"
+OPTIONAL_HEADSCARF_WOMAN_PROMPT = (
+    "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
+    "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
+    "真人电商广告摄影风格。"
 )
 
 STAGE_LABELS = {
@@ -349,7 +348,7 @@ def quick_batch_confirmation_response(
             "budget_limit": budget_limit,
             "concurrency_limit": concurrency_limit,
             "start_key": start_key,
-            "optional_muslim_woman_prompt": OPTIONAL_MUSLIM_WOMAN_PROMPT,
+            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
             "character_presets": request.app.state.services.prompt_presets.list_active("character"),
             "scene_presets": request.app.state.services.prompt_presets.list_active("scene"),
         },
@@ -1097,7 +1096,7 @@ def new_run_page(request: Request, product_id: str | None = None) -> HTMLRespons
         {
             "products": services.products.list_confirmed(),
             "selected_product_id": product_id,
-            "optional_muslim_woman_prompt": OPTIONAL_MUSLIM_WOMAN_PROMPT,
+            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
             "character_presets": services.prompt_presets.list_active("character"),
             "scene_presets": services.prompt_presets.list_active("scene"),
             **cost_context(services.settings),

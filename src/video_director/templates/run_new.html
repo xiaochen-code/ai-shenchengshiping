@@ -75,7 +75,7 @@
         <span>人物 <small>可选，留空由系统自动设计</small></span>
         <input name="character_prompt" list="character-presets" placeholder="输入人物，或选择历史人物">
         <datalist id="character-presets">
-          <option value="{{ optional_muslim_woman_prompt }}">穆斯林成年女性（真人）</option>
+          <option value="{{ optional_headscarf_woman_prompt }}">头巾成年女性（真人）</option>
           {% for preset in character_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
         </datalist>
       </label>

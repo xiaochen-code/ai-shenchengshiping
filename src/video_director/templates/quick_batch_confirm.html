@@ -70,7 +70,7 @@
         </label>
         <label class="field"><span>统一人物 <small>可选</small></span><input name="global_character_prompt" list="quick-character-presets" placeholder="留空由系统自动设计人物"></label>
         <datalist id="quick-character-presets">
-          <option value="{{ optional_muslim_woman_prompt }}">穆斯林成年女性（真人）</option>
+          <option value="{{ optional_headscarf_woman_prompt }}">头巾成年女性（真人）</option>
           {% for preset in character_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
         </datalist>
         <label class="field"><span>统一固定场景 <small>可选</small></span><input name="global_fixed_scene_prompt" list="quick-scene-presets" placeholder="留空由系统自动设计场景"></label>
