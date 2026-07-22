@@ -80,7 +80,7 @@ class FakeOpenAI:
                     sound="city ambience",
                     selling_point="easy to carry" if number >= 3 else "problem hook",
                     transition="match cut",
-                    asset_aliases=(["@画板", "@参考产品图"] if number >= 3 else ["@画板"]),
+                    asset_aliases=(["@画板", "@产品图"] if number >= 3 else ["@画板"]),
                 )
                 for number in range(1, 9)
             ],

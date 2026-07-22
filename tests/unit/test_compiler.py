@@ -37,7 +37,7 @@ def make_shot(
         sound="room tone",
         selling_point="easy to carry",
         transition="match cut",
-        asset_aliases=["@画板", "@参考产品图"] if product else ["@画板"],
+        asset_aliases=["@画板", "@产品图"] if product else ["@画板"],
     )
 
 
@@ -247,9 +247,15 @@ def test_prompt_module_contains_complete_workflow_instructions() -> None:
     assert util.find_spec("video_director.prompts") is not None
     prompts = import_module("video_director.prompts")
     assert "不要生成图片" in prompts.CREATIVE_PLAN_INSTRUCTIONS
+    assert "只返回结构化创意方案" in prompts.CREATIVE_PLAN_INSTRUCTIONS
+    assert "目标国家是马来西亚" in prompts.CREATIVE_PLAN_INSTRUCTIONS
     assert "更换使用场景线" in prompts.CREATIVE_PLAN_INSTRUCTIONS
     assert "8个连续镜头" in prompts.STORYBOARD_INSTRUCTIONS
     assert "镜头1和镜头2" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "@画板" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "@产品图" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "无限接近真实拍摄" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "1900 字符以内" in prompts.STORYBOARD_INSTRUCTIONS
 
 
 def test_seedance_prompt_is_detailed_and_within_1900_characters() -> None:
@@ -399,5 +405,6 @@ def test_provider_storyboard_is_normalized_before_policy_validation() -> None:
     assert result.shots[0].start_seconds == 0
     assert result.shots[-1].end_seconds == 15
     assert result.shots[0].end_seconds == result.shots[1].start_seconds
-    assert all("@参考产品图" not in shot.asset_aliases for shot in result.shots[:2])
-    assert "@参考产品图" in result.shots[2].asset_aliases
+    assert all("@产品图" not in shot.asset_aliases for shot in result.shots[:2])
+    assert "@产品图" in result.shots[2].asset_aliases
+    assert all("@参考产品图" not in shot.asset_aliases for shot in result.shots)
