@@ -41,8 +41,9 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
 def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
     product_id = local_system.create_confirmed_product()
     character = (
-        "一名30至40岁的虚构马来西亚穆斯林成年女性，真人电商广告摄影质感。"
-        "禁止卡通、动漫、插画、幼态或未成年人外貌。"
+        "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
+        "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
+        "真人电商广告摄影风格。"
     )
     run_id = local_system.runs.create(
         product_id,
@@ -67,6 +68,8 @@ def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
         item["text"] for item in local_system.seedance_request["content"]
         if item["type"] == "text"
     )
-    for phrase in ("虚构", "成年女性", "真人", "禁止卡通", "未成年人"):
+    for phrase in ("成年女性", "头巾", "面容成熟自然", "真人", "电商广告摄影"):
         assert phrase in seedance_text
+    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
+        assert phrase not in seedance_text
     assert "固定场景：明亮客厅" in seedance_text

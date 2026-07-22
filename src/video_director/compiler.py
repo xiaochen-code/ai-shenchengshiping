@@ -62,16 +62,17 @@ def _character_constraint(value: str, limit: int) -> str:
     if len(compact) <= limit:
         return compact
     markers = (
-        "虚构",
+        "30至40岁",
+        "马来西亚",
         "成年女性",
-        "穆斯林",
         "头巾",
+        "端庄",
+        "面容成熟自然",
         "真人",
-        "禁止卡通",
-        "未成年人",
+        "电商广告摄影",
     )
     required = "、".join(marker for marker in markers if marker in compact)
-    suffix = f"；核心约束：{required}" if required else ""
+    suffix = f"；人物要点：{required}" if required else ""
     head_limit = max(1, limit - len(suffix) - 1)
     return f"{compact[:head_limit]}…{suffix}"
 

@@ -285,10 +285,10 @@ def test_selected_live_action_character_survives_prompt_compaction() -> None:
         appearance_lock="Preserve appearance.",
     )
     character = (
-        "一名30至40岁的虚构马来西亚穆斯林成年女性，真实自然的成年人面部比例，"
-        "佩戴纯色端庄头巾，穿现代简洁长袖日常服装，亲切自信，动作自然，"
-        "真人电商广告摄影质感。人物可以随机生成，不模仿任何真实人物或名人。"
-        "禁止卡通、动漫、插画、幼态或未成年人外貌。"
+        "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
+        "穿现代简洁长袖日常服装，动作自然，站姿从容，神态亲切，"
+        "在明亮厨房中自然展示产品，面容成熟自然，亲切自信，"
+        "真人电商广告摄影风格。"
     )
 
     prompt = compile_seedance_prompt(
@@ -296,8 +296,10 @@ def test_selected_live_action_character_survives_prompt_compaction() -> None:
         character_prompt=character,
     )
 
-    for phrase in ("虚构", "成年女性", "真人", "禁止卡通", "未成年人"):
+    for phrase in ("成年女性", "头巾", "面容成熟自然", "真人", "电商广告摄影"):
         assert phrase in prompt
+    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
+        assert phrase not in prompt
     assert len(prompt) <= 1900
 
 
