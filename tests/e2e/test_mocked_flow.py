@@ -64,3 +64,18 @@ def test_character_preference_is_normalized_once_before_downstream_prompts(
     assert "young Malaysian commuter" in storyboard_text
     assert "固定场景：明亮客厅" in storyboard_text
     assert local_system.runs.get(run_id)["character_prompt"] == raw_character
+    board_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
+    board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
+    board_text = board_path.read_text()
+    seedance_text = next(
+        item["text"]
+        for item in local_system.seedance_request["content"]
+        if item["type"] == "text"
+    )
+    assert raw_character not in board_text
+    assert raw_character not in seedance_text
+    assert "【主角设定】young Malaysian commuter" in board_text
+    assert "人物设定：young Malaysian commuter" in seedance_text
+    assert "【固定场景】明亮客厅" in board_text
+    assert "固定场景：明亮客厅" in seedance_text
+    assert local_system.seedance_create_calls == 1

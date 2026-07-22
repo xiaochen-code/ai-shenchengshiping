@@ -224,7 +224,6 @@ class StageHandlers:
             compile_board_prompt(
                 plan,
                 product,
-                character_prompt=str(run["character_prompt"]),
                 fixed_scene_prompt=str(run["fixed_scene_prompt"]),
             ).encode(),
             "text/plain",
@@ -289,9 +288,11 @@ class StageHandlers:
             return
         storyboard_path = self._path(run_id, "storyboard.json")
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if storyboard_path is None or snapshot_path is None:
+        plan_path = self._path(run_id, "creative-plan.json")
+        if storyboard_path is None or snapshot_path is None or plan_path is None:
             raise RuntimeError("Seedance prompt inputs missing")
         storyboard = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
+        plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
         run = self.runs.get(run_id)
@@ -304,7 +305,7 @@ class StageHandlers:
                 storyboard,
                 product,
                 request,
-                character_prompt=str(run["character_prompt"]),
+                protagonist=plan.protagonist,
                 fixed_scene_prompt=str(run["fixed_scene_prompt"]),
             ).encode(),
             "text/plain",

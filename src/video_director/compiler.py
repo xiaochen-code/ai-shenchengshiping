@@ -81,9 +81,11 @@ def compile_board_prompt(
     plan: CreativePlan,
     product: ProductAnalysis,
     *,
-    character_prompt: str = "",
     fixed_scene_prompt: str = "",
 ) -> str:
+    protagonist = plan.protagonist.strip()
+    if not protagonist:
+        raise RuntimeError("creative plan protagonist missing")
     dimensions = product.dimensions
     lines = [
         "【任务】根据输入的产品原图，生成一张16:9电影级画板/分镜脚本板/影视项目提案板。",
@@ -97,7 +99,7 @@ def compile_board_prompt(
         f"【用户痛点】{'；'.join(plan.pain_points)}",
         f"【产品卖点】{'；'.join(plan.selling_points)}",
         f"【主题/剧情】{plan.theme}；{plan.plot}",
-        f"【主角设定】{plan.protagonist}",
+        f"【主角设定】{protagonist}",
         f"【场景】{'；'.join(plan.locations)}",
         f"【电影类型】{plan.film_style}",
         f"【镜头语言】{plan.camera_language}",
@@ -106,8 +108,6 @@ def compile_board_prompt(
         f"【构图】{plan.composition}",
         "【8个分镜画面】每个镜头必须有独立画面缩略图，并清楚标注“镜头1”至“镜头8”。",
     ]
-    if character_prompt.strip():
-        lines.insert(7, f"【固定人物】{character_prompt.strip()}。所有人物画面保持身份、服装与整体造型一致。")
     if fixed_scene_prompt.strip():
         lines.insert(8, f"【固定场景】{fixed_scene_prompt.strip()}。保持主要环境一致，可改变机位、构图和人物动作。")
     lines.extend(
@@ -132,14 +132,17 @@ def compile_seedance_prompt(
     product: ProductAnalysis,
     creative_request: str,
     *,
-    character_prompt: str = "",
+    protagonist: str,
     fixed_scene_prompt: str = "",
 ) -> str:
+    final_character = protagonist.strip()
+    if not final_character:
+        raise RuntimeError("creative plan protagonist missing")
     prompt = _render_seedance_prompt(
         storyboard,
         product,
         creative_request,
-        character_prompt,
+        final_character,
         fixed_scene_prompt,
         _DEFAULT_VIDEO_LIMITS,
     )
@@ -150,7 +153,7 @@ def compile_seedance_prompt(
         storyboard,
         product,
         creative_request,
-        character_prompt,
+        final_character,
         fixed_scene_prompt,
         _TIGHT_VIDEO_LIMITS,
     )
@@ -163,7 +166,7 @@ def _render_seedance_prompt(
     storyboard: Storyboard,
     product: ProductAnalysis,
     creative_request: str,
-    character_prompt: str,
+    protagonist: str,
     fixed_scene_prompt: str,
     limits: dict[str, int],
 ) -> str:
@@ -172,11 +175,10 @@ def _render_seedance_prompt(
         f"产品外观锁定：{_compact(product.appearance_lock, limits['appearance'])}",
         f"产品尺寸：{product.dimensions.length:g}×{product.dimensions.width:g}×{product.dimensions.height:g}{product.dimensions.unit}",
     ]
-    if character_prompt.strip():
-        lines.append(
-            f"人物设定：{_character_constraint(character_prompt, limits['character'])}；"
-            "全片保持人物类型与造型一致"
-        )
+    lines.append(
+        f"人物设定：{_character_constraint(protagonist, limits['character'])}；"
+        "全片保持人物类型与造型一致"
+    )
     if fixed_scene_prompt.strip():
         lines.append(f"固定场景：{_compact(fixed_scene_prompt, limits['fixed_scene'])}；保持主环境，可变化机位构图动作")
     if product.forbidden_claims:
