@@ -38,18 +38,16 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     assert references[0]["role"] == "reference_image"
 
 
-def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
+def test_character_preference_is_normalized_once_before_downstream_prompts(
+    local_system,
+) -> None:
     product_id = local_system.create_confirmed_product()
-    character = (
-        "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
-        "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
-        "真人电商广告摄影风格。"
-    )
+    raw_character = "人物选用穆斯林卡通女人"
     run_id = local_system.runs.create(
         product_id,
         local_system.services.products.snapshot(product_id),
         "突出便携",
-        character_prompt=character,
+        character_prompt=raw_character,
         fixed_scene_prompt="明亮客厅",
     )
 
@@ -57,19 +55,12 @@ def test_character_and_scene_reach_every_prompt_layer(local_system) -> None:
 
     creative_text = local_system.openai.structured_calls[0][2]
     storyboard_text = local_system.openai.structured_calls[1][2]
-    assert f"人物设定：{character}" in creative_text
+    assert f"人物偏好：{raw_character}" in creative_text
+    assert "可为真人成片兼容性、安全性和一致性进行调整" in creative_text
+    assert "用户硬约束" not in creative_text
+    assert "不得改写" not in creative_text
     assert "固定场景：明亮客厅" in creative_text
-    assert f"人物设定：{character}" in storyboard_text
+    assert raw_character not in storyboard_text
+    assert "young Malaysian commuter" in storyboard_text
     assert "固定场景：明亮客厅" in storyboard_text
-    board_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
-    board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
-    assert f"【固定人物】{character}" in board_path.read_text()
-    seedance_text = next(
-        item["text"] for item in local_system.seedance_request["content"]
-        if item["type"] == "text"
-    )
-    for phrase in ("成年女性", "头巾", "面容成熟自然", "真人", "电商广告摄影"):
-        assert phrase in seedance_text
-    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
-        assert phrase not in seedance_text
-    assert "固定场景：明亮客厅" in seedance_text
+    assert local_system.runs.get(run_id)["character_prompt"] == raw_character

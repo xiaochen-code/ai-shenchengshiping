@@ -172,10 +172,11 @@ class StageHandlers:
         run = self.runs.get(run_id)
         prompt_controls = [
             (
-                f"人物设定：{run['character_prompt']}"
-                "（用户硬约束，不得改写为其他人物类型或视觉风格）"
+                f"人物偏好：{run['character_prompt']}"
+                "（可为真人成片兼容性、安全性和一致性进行调整；"
+                "请将调整后的完整最终人物写入 protagonist）"
                 if run["character_prompt"]
-                else "人物设定：系统自动设计"
+                else "人物偏好：留空，由系统自动设计最终人物"
             ),
             f"固定场景：{run['fixed_scene_prompt']}" if run["fixed_scene_prompt"] else "固定场景：系统自动设计",
         ]
@@ -195,6 +196,8 @@ class StageHandlers:
             ),
             images,
         )
+        if not plan.protagonist.strip():
+            raise RuntimeError("creative plan protagonist missing")
         self._write(
             run_id,
             "generate_creative_plan",
@@ -248,21 +251,26 @@ class StageHandlers:
         plan = self._path(run_id, "creative-plan.json")
         if board is None or plan is None:
             raise RuntimeError("storyboard inputs missing")
+        creative_plan = CreativePlan.model_validate_json(plan.read_text(encoding="utf-8"))
+        final_character = creative_plan.protagonist.strip()
+        if not final_character:
+            raise RuntimeError("creative plan protagonist missing")
+        snapshot_path = self._path(run_id, "input-snapshot.json")
+        if snapshot_path is None:
+            raise RuntimeError("storyboard input snapshot missing")
+        dimensions_text = "产品尺寸（权威事实）：" + json.dumps(
+            json.loads(snapshot_path.read_text(encoding="utf-8"))["dimensions"],
+            ensure_ascii=False,
+        )
         run = self.runs.get(run_id)
         storyboard = self.openai.structured(
             Storyboard,
             STORYBOARD_INSTRUCTIONS,
             "\n".join(
                 [
-                    plan.read_text(encoding="utf-8"),
-                    "产品尺寸（权威事实）："
-                    + json.dumps(
-                        json.loads(
-                            self._path(run_id, "input-snapshot.json").read_text(encoding="utf-8")
-                        )["dimensions"],
-                        ensure_ascii=False,
-                    ),
-                    f"人物设定：{run['character_prompt'] or '系统自动设计'}",
+                    creative_plan.model_dump_json(indent=2),
+                    dimensions_text,
+                    f"最终人物设定：{final_character}",
                     f"固定场景：{run['fixed_scene_prompt'] or '系统自动设计'}",
                 ]
             ),
