@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}新建批次 · 欧智{% endblock %}
+{% block title %}高级文件导入 · 欧智{% endblock %}
 {% block content %}
-<header class="page-heading"><div><span class="eyebrow">BATCH BRIEFS</span><h1>批量生成需求</h1><p>上传标准表格或自由格式 Word/Excel，先完成 SKU 匹配与人工审核。</p></div><a class="button button-secondary" href="/batches/template.xlsx">下载 XLSX 模板</a></header>
+<header class="page-heading"><div><span class="eyebrow">ADVANCED IMPORT</span><h1>高级文件导入</h1><p>适用于外部准备的视频需求简报；支持 CSV、XLSX 和 DOCX，上传后先完成 SKU 匹配与人工审核。</p></div><a class="button button-secondary" href="/batches/template.xlsx">下载 XLSX 模板</a></header>
 <section class="panel">
   <form class="batch-upload-form" method="post" action="/batches/new" enctype="multipart/form-data">
     <label class="upload-zone">

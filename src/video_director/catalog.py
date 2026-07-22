@@ -10,6 +10,15 @@ def normalize_identifier(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", normalized)
 
 
+class ProductDimensions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    length: float = Field(gt=0, allow_inf_nan=False)
+    width: float = Field(gt=0, allow_inf_nan=False)
+    height: float = Field(gt=0, allow_inf_nan=False)
+    unit: Literal["mm", "cm"]
+
+
 class CatalogRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -20,6 +29,12 @@ class CatalogRow(BaseModel):
     brand: str = Field(default="", max_length=120)
     model_number: str = Field(default="", max_length=120)
     color: str = Field(default="", max_length=120)
+    dimensions: ProductDimensions | None = None
+    dimension_profile: Literal[
+        "standard", "round", "long_tool", "flat", "bag", "apparel", "cable", "custom"
+    ] = "standard"
+    dimension_labels: list[str] = Field(default_factory=lambda: ["长", "宽", "高"], min_length=3, max_length=3)
+    dimension_notes: str = Field(default="", max_length=1000)
     variant_attributes: dict[str, str] = Field(default_factory=dict)
     family_selling_points: list[str] = Field(default_factory=list)
     family_forbidden_claims: list[str] = Field(default_factory=list)

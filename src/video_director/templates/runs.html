@@ -2,7 +2,7 @@
 {% block title %}生成任务 · 欧智{% endblock %}
 {% block content %}
 {% set completed_count = (runs | selectattr('status', 'equalto', 'completed') | list | length) + (runs | selectattr('status', 'equalto', 'completed_with_warnings') | list | length) %}
-{% set running_count = (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
+{% set running_count = (runs | selectattr('status', 'equalto', 'waiting') | list | length) + (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
 {% set failed_count = (runs | selectattr('status', 'equalto', 'failed') | list | length) + (runs | selectattr('status', 'equalto', 'submission_unknown') | list | length) %}
 <header class="page-heading">
   <div>
@@ -50,11 +50,11 @@
       <tbody>
       {% for run in runs %}
         <tr>
-          <td><a class="run-id" href="/runs/{{ run.id }}"><span class="run-thumb"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span><strong>视频任务</strong><code>{{ run.id[:8] }}</code></span></a></td>
+          <td><a class="run-id" href="/runs/{{ run.id }}"><span class="run-thumb"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span><strong>视频任务</strong><code>{{ run.id[:8] }}</code>{% if run.edit_later_at %}<span class="edit-later-badge">待剪辑</span>{% endif %}</span></a></td>
           <td><span class="status-badge status-{{ run.status }}">{{ status_labels.get(run.status, run.status) }}</span></td>
           <td><span class="stage-name">{{ stage_labels.get(run.current_stage, run.current_stage) }}</span></td>
           <td><div class="progress-cell"><div class="progress-track"><span style="width: {{ run.progress }}%"></span></div><small>{{ run.progress }}%</small></div></td>
-          <td><time>{{ run.created_at[:16] | replace('T', ' ') }}</time></td>
+          <td><time>{{ run.created_at_display }}</time></td>
           <td><a class="icon-button" href="/runs/{{ run.id }}" aria-label="查看任务"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></td>
         </tr>
       {% endfor %}

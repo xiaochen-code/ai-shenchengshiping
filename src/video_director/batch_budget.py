@@ -44,9 +44,11 @@ class BatchBudgetService:
         self.settings.assert_budget_profile()
         placeholders = ",".join("?" for _ in unique_ids)
         rows = connection.execute(
-            f"""SELECT bi.id,bi.match_status,p.sku_normalized,p.analysis_status,
+            f"""SELECT bi.id,bi.match_status,b.import_type,p.sku_normalized,
+               p.analysis_status,
                p.confirmed_at,COUNT(pi.id) AS image_count
                FROM batch_items bi
+               JOIN batches b ON b.id=bi.batch_id
                LEFT JOIN products p ON p.id=bi.product_id
                LEFT JOIN product_images pi ON pi.product_id=p.id
                WHERE bi.batch_id=? AND bi.id IN ({placeholders})
@@ -56,9 +58,13 @@ class BatchBudgetService:
         if len(rows) != len(unique_ids):
             raise ValueError("selected batch item was not found")
         for row in rows:
-            if row["match_status"] not in {"ready", "matched_auto"}:
+            if row["match_status"] not in {"ready", "matched_auto", "matched_manual"}:
                 raise ValueError("selected item match is not ready")
-            if row["sku_normalized"] is None:
+            quick_manual = (
+                row["import_type"] == "product_selection"
+                and row["match_status"] == "matched_manual"
+            )
+            if not quick_manual and row["sku_normalized"] is None:
                 raise ValueError("selected item has no concrete SKU")
             if row["analysis_status"] != "confirmed" or row["confirmed_at"] is None:
                 raise ValueError("selected item product is not confirmed")
@@ -81,12 +87,19 @@ class BatchBudgetService:
         with self.db.connect() as connection:
             rows = connection.execute(
                 """SELECT bi.id FROM batch_items bi
+                   JOIN batches b ON b.id=bi.batch_id
                    JOIN products p ON p.id=bi.product_id
                    WHERE bi.batch_id=?
-                     AND bi.match_status IN ('ready','matched_auto')
+                     AND bi.match_status IN ('ready','matched_auto','matched_manual')
                      AND p.analysis_status='confirmed'
                      AND p.confirmed_at IS NOT NULL
-                     AND p.sku_normalized IS NOT NULL
+                     AND (
+                         p.sku_normalized IS NOT NULL
+                         OR (
+                             b.import_type='product_selection'
+                             AND bi.match_status='matched_manual'
+                         )
+                     )
                      AND EXISTS(
                          SELECT 1 FROM product_images pi WHERE pi.product_id=p.id
                      )

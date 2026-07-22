@@ -6,16 +6,18 @@
 <section class="import-summary" aria-label="生成进度">
   <article><strong>{{ items|length }}</strong><span>已选择</span></article>
   <article><strong>{{ completed_count }}</strong><span>已完成</span></article>
-  <article><strong>{{ active_count }}</strong><span>等待或生成中</span></article>
+  <article><strong>{{ active_count }}</strong><span>生成中</span></article>
+  <article><strong>{{ waiting_count }}</strong><span>等待中</span></article>
   <article><strong>{{ failed_count }}</strong><span>失败或状态未知</span></article>
 </section>
 <section class="panel batch-result-controls">
   <div><strong>预估 ¥{{ '%.2f'|format(batch.estimated_total_cost) }}</strong><span>预算上限 ¥{{ '%.2f'|format(batch.budget_limit or 0) }} · 并发 {{ batch.concurrency_limit }}</span></div>
-  <div>{% if batch.status == 'running' %}<form method="post" action="/batches/{{ batch.id }}/pause"><button class="button button-secondary" type="submit">暂停新增任务</button></form>{% elif batch.status == 'paused' %}<form method="post" action="/batches/{{ batch.id }}/resume"><button class="button button-success" type="submit">继续并补满队列</button></form>{% endif %}</div>
+  <div>{% if batch.status == 'running' %}<form method="post" action="/batches/{{ batch.id }}/pause"><button class="button button-secondary" type="submit">暂停新增任务</button></form>{% elif batch.status == 'paused' and batch.auto_paused_at %}<form method="post" action="/batches/{{ batch.id }}/resume-after-failures"><button class="button button-success" type="submit">检查后继续批次</button></form>{% elif batch.status == 'paused' %}<form method="post" action="/batches/{{ batch.id }}/resume"><button class="button button-success" type="submit">继续并补满队列</button></form>{% endif %}</div>
 </section>
+{% if batch.auto_paused_at %}<section class="panel quick-confirm-errors" role="alert"><h2>连续失败 {{ batch.consecutive_failure_count }} 条，批次已自动暂停</h2><p>{{ batch.auto_pause_reason }}</p>{% for item in recent_failures %}<p><strong>{{ item.source_locator }}</strong> · {{ item.run.current_stage }} · {{ item.generation_error_message or '未知原因' }}</p>{% endfor %}</section>{% endif %}
 <section class="panel table-panel"><div class="table-scroll"><table class="run-table"><thead><tr><th>来源 / SKU</th><th>匹配</th><th>生成状态</th><th>当前阶段</th><th>进度</th><th>结果</th></tr></thead><tbody>
 {% for item in items %}<tr>
-  <td><strong>{{ item.source_locator }}</strong><br><code>{{ item.product.sku }}</code></td>
+  <td><strong>{{ item.source_locator }}</strong>{% if item.variant_index %}<small>变体 {{ item.variant_index }}/{{ item.variant_count }}</small>{% endif %}<br><code>{{ item.product.sku }}</code></td>
   <td>{{ item.match_status }} · {{ '%.3f'|format(item.match_score or 0) }}</td>
   <td><span class="status-badge status-{{ item.generation_status }}">{{ item.generation_status }}</span>{% if item.generation_error_message %}<small class="batch-error">{{ item.generation_error_message }}</small>{% endif %}</td>
   <td>{% if item.run %}{{ item.run.current_stage }}{% else %}尚未排队{% endif %}</td>

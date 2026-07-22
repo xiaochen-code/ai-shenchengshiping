@@ -21,6 +21,7 @@ class VectorTransport(Protocol):
     def reset(self, vector_size: int) -> None: ...
     def upsert(self, product_id: str, vector: list[float], payload: dict[str, object]) -> None: ...
     def search(self, vector: list[float], limit: int) -> list[VectorHit]: ...
+    def delete(self, product_id: str) -> None: ...
 
 
 class QdrantTransport:
@@ -48,6 +49,13 @@ class QdrantTransport:
             collection_name=self.collection, query=vector, limit=limit, with_payload=True
         )
         return [VectorHit(product_id=str(point.id), score=float(point.score)) for point in response.points]
+
+    def delete(self, product_id: str) -> None:
+        self.client.delete(
+            collection_name=self.collection,
+            points_selector=models.PointIdsList(points=[product_id]),
+            wait=True,
+        )
 
 
 class ProductVectorIndex:
@@ -93,6 +101,9 @@ class ProductVectorIndex:
         if len(vector) != self.vector_size:
             raise ValueError("embedding vector size mismatch")
         return self.transport.search(vector, min(limit, 5))
+
+    def delete(self, product_id: str) -> None:
+        self.transport.delete(product_id)
 
     def rebuild(self) -> int:
         self.transport.reset(self.vector_size)

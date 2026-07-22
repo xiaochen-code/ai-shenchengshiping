@@ -1,12 +1,17 @@
 import json
+import hashlib
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
-from video_director.catalog import CatalogRow, normalize_identifier
+from video_director.catalog import CatalogRow, ProductDimensions, normalize_identifier
 from video_director.db import Database
+from video_director.dimension_profiles import DimensionSelection, selection_from_stored
 from video_director.models import ProductAnalysis
+from video_director.product_review import ProductReview
 from video_director.storage import StoredFile
 
 STAGES = (
@@ -21,6 +26,12 @@ STAGES = (
     "download_video",
     "validate_media",
 )
+
+
+@dataclass(frozen=True)
+class ProductRemoval:
+    mode: Literal["deleted", "archived"]
+    obsolete_paths: tuple[Path, ...] = ()
 
 
 def now() -> str:
@@ -74,7 +85,15 @@ class ProductRepository:
             )
         return product_id
 
-    def _upsert_family(self, connection: sqlite3.Connection, name: str, brand: str, selling_points: list[str], forbidden_claims: list[str], timestamp: str) -> str:
+    def _upsert_family(
+        self,
+        connection: sqlite3.Connection,
+        name: str,
+        brand: str,
+        selling_points: list[str],
+        forbidden_claims: list[str],
+        timestamp: str,
+    ) -> str:
         name_normalized = " ".join(name.strip().upper().split())
         brand_normalized = " ".join(brand.strip().upper().split())
         existing = connection.execute(
@@ -112,27 +131,50 @@ class ProductRepository:
         family_id = str(uuid.uuid4())
         connection.execute(
             "INSERT INTO product_families(id,name,name_normalized,brand,brand_normalized,shared_selling_points_json,shared_forbidden_claims_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            (family_id, name, name_normalized, brand, brand_normalized, selling_json, forbidden_json, timestamp, timestamp),
+            (
+                family_id,
+                name,
+                name_normalized,
+                brand,
+                brand_normalized,
+                selling_json,
+                forbidden_json,
+                timestamp,
+                timestamp,
+            ),
         )
         return family_id
 
-    def _replace_aliases(self, connection: sqlite3.Connection, product_id: str, aliases: list[str]) -> None:
-        normalized = list(dict.fromkeys((alias.strip(), normalize_identifier(alias)) for alias in aliases if alias.strip()))
+    def _replace_aliases(
+        self, connection: sqlite3.Connection, product_id: str, aliases: list[str]
+    ) -> None:
+        normalized = list(
+            dict.fromkeys(
+                (alias.strip(), normalize_identifier(alias)) for alias in aliases if alias.strip()
+            )
+        )
         for alias, key in normalized:
-            sku_owner = connection.execute("SELECT id FROM products WHERE sku_normalized=?", (key,)).fetchone()
+            sku_owner = connection.execute(
+                "SELECT id FROM products WHERE sku_normalized=?", (key,)
+            ).fetchone()
             if sku_owner is not None and sku_owner["id"] != product_id:
                 raise ValueError(f"identifier already belongs to another product: {alias}")
-            owner = connection.execute("SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)).fetchone()
+            owner = connection.execute(
+                "SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)
+            ).fetchone()
             if owner is not None and owner["product_id"] != product_id:
                 raise ValueError(f"alias already belongs to another product: {alias}")
         connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
         for alias, key in normalized:
-            connection.execute("INSERT INTO product_aliases(id,product_id,alias,alias_normalized,created_at) VALUES(?,?,?,?,?)", (str(uuid.uuid4()), product_id, alias, key, now()))
-        connection.execute(
-            "UPDATE products SET index_status='pending' WHERE id=?", (product_id,)
-        )
+            connection.execute(
+                "INSERT INTO product_aliases(id,product_id,alias,alias_normalized,created_at) VALUES(?,?,?,?,?)",
+                (str(uuid.uuid4()), product_id, alias, key, now()),
+            )
+        connection.execute("UPDATE products SET index_status='pending' WHERE id=?", (product_id,))
 
-    def upsert_catalog_product(self, row: CatalogRow, *, update_existing: bool = True) -> tuple[str, bool]:
+    def upsert_catalog_product(
+        self, row: CatalogRow, *, update_existing: bool = True
+    ) -> tuple[str, bool]:
         key = normalize_identifier(row.sku)
         timestamp = now()
         with self.db.transaction() as connection:
@@ -141,16 +183,42 @@ class ProductRepository:
                    variant_attributes_json FROM products WHERE sku_normalized=?""",
                 (key,),
             ).fetchone()
-            alias_owner = connection.execute("SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)).fetchone()
-            if alias_owner is not None and (existing is None or alias_owner["product_id"] != existing["id"]):
+            alias_owner = connection.execute(
+                "SELECT product_id FROM product_aliases WHERE alias_normalized=?", (key,)
+            ).fetchone()
+            if alias_owner is not None and (
+                existing is None or alias_owner["product_id"] != existing["id"]
+            ):
                 raise ValueError(f"identifier already belongs to another product: {row.sku}")
             if existing is not None and not update_existing:
                 raise ValueError(f"SKU already exists: {row.sku}")
-            family_id = self._upsert_family(connection, row.family_name, row.brand, row.family_selling_points, row.family_forbidden_claims, timestamp)
+            family_id = self._upsert_family(
+                connection,
+                row.family_name,
+                row.brand,
+                row.family_selling_points,
+                row.family_forbidden_claims,
+                timestamp,
+            )
             attributes = json.dumps(row.variant_attributes, ensure_ascii=False, sort_keys=True)
             if existing is None:
                 product_id = str(uuid.uuid4())
-                connection.execute("INSERT INTO products(id,family_id,name,sku,sku_normalized,model_number,color,variant_attributes_json,user_notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (product_id, family_id, row.product_name, row.sku, key, row.model_number, row.color, attributes, row.user_notes, timestamp, timestamp))
+                connection.execute(
+                    "INSERT INTO products(id,family_id,name,sku,sku_normalized,model_number,color,variant_attributes_json,user_notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        product_id,
+                        family_id,
+                        row.product_name,
+                        row.sku,
+                        key,
+                        row.model_number,
+                        row.color,
+                        attributes,
+                        row.user_notes,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
                 created = True
             else:
                 product_id = str(existing["id"])
@@ -191,20 +259,47 @@ class ProductRepository:
                 )
                 created = False
             self._replace_aliases(connection, product_id, row.aliases)
+            if row.dimensions is not None:
+                connection.execute(
+                    """UPDATE products SET dimension_length=?,dimension_width=?,
+                       dimension_height=?,dimension_unit=?,dimension_profile=?,
+                       dimension_labels_json=?,dimension_notes=?,analysis_json=NULL,
+                       analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                       updated_at=? WHERE id=?""",
+                    (
+                        row.dimensions.length,
+                        row.dimensions.width,
+                        row.dimensions.height,
+                        row.dimensions.unit,
+                        row.dimension_profile,
+                        json.dumps(row.dimension_labels, ensure_ascii=False),
+                        row.dimension_notes,
+                        timestamp,
+                        product_id,
+                    ),
+                )
             return product_id, created
 
     def replace_aliases(self, product_id: str, aliases: list[str]) -> None:
         with self.db.transaction() as connection:
-            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
+            if (
+                connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone()
+                is None
+            ):
                 raise ValueError("product not found")
             self._replace_aliases(connection, product_id, aliases)
 
     def find_by_identifier(self, value: str) -> dict[str, object] | None:
         key = normalize_identifier(value)
         with self.db.connect() as connection:
-            row = connection.execute("SELECT * FROM products WHERE sku_normalized=?", (key,)).fetchone()
+            row = connection.execute(
+                "SELECT * FROM products WHERE sku_normalized=? AND archived_at IS NULL", (key,)
+            ).fetchone()
             if row is None:
-                row = connection.execute("SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=?", (key,)).fetchone()
+                row = connection.execute(
+                    "SELECT p.* FROM product_aliases a JOIN products p ON p.id=a.product_id WHERE a.alias_normalized=? AND p.archived_at IS NULL",
+                    (key,),
+                ).fetchone()
         return dict(row) if row is not None else None
 
     def index_records(self) -> list[dict[str, object]]:
@@ -214,6 +309,7 @@ class ProductRepository:
                    f.shared_selling_points_json,f.shared_forbidden_claims_json
                    FROM products p JOIN product_families f ON f.id=p.family_id
                    WHERE p.analysis_status='confirmed' AND p.sku_normalized IS NOT NULL
+                     AND p.archived_at IS NULL
                    ORDER BY p.id"""
             ).fetchall()
             result: list[dict[str, object]] = []
@@ -282,6 +378,35 @@ class ProductRepository:
             )
         return image_id
 
+    def replace_images(
+        self,
+        product_id: str,
+        images: list[tuple[Path, str, int, int, StoredFile]],
+    ) -> list[Path]:
+        if not images:
+            raise ValueError("至少上传一张产品图片")
+        with self.db.transaction() as connection:
+            if connection.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone() is None:
+                raise ValueError("product not found")
+            old_rows = connection.execute(
+                "SELECT relative_path FROM product_images WHERE product_id=?", (product_id,)
+            ).fetchall()
+            connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+            for order, (relative, mime, width, height, stored) in enumerate(images):
+                connection.execute(
+                    """INSERT INTO product_images(id,product_id,relative_path,sort_order,
+                       mime_type,width,height,size_bytes,sha256,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (str(uuid.uuid4()), product_id, str(relative), order, mime, width, height,
+                     stored.size_bytes, stored.sha256, now()),
+                )
+            connection.execute(
+                """UPDATE products SET analysis_json=NULL,analysis_status='draft',
+                   confirmed_at=NULL,index_status='pending',updated_at=? WHERE id=?""",
+                (now(), product_id),
+            )
+        return [Path(str(row["relative_path"])) for row in old_rows]
+
     def list_all(self) -> list[dict[str, object]]:
         with self.db.connect() as connection:
             rows = connection.execute(
@@ -289,6 +414,7 @@ class ProductRepository:
                    COUNT(i.id) AS image_count FROM products p
                    LEFT JOIN product_families f ON f.id=p.family_id
                    LEFT JOIN product_images i ON i.product_id=p.id
+                   WHERE p.archived_at IS NULL
                    GROUP BY p.id ORDER BY p.updated_at DESC"""
             ).fetchall()
         return [dict(row) for row in rows]
@@ -297,9 +423,68 @@ class ProductRepository:
         with self.db.connect() as connection:
             rows = connection.execute(
                 """SELECT * FROM products WHERE analysis_status='confirmed'
+                   AND archived_at IS NULL
                    ORDER BY updated_at DESC"""
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_archived(self) -> list[dict[str, object]]:
+        with self.db.connect() as connection:
+            rows = connection.execute(
+                """SELECT p.*,f.name AS family_name,f.brand AS family_brand,
+                   COUNT(i.id) AS image_count FROM products p
+                   LEFT JOIN product_families f ON f.id=p.family_id
+                   LEFT JOIN product_images i ON i.product_id=p.id
+                   WHERE p.archived_at IS NOT NULL
+                   GROUP BY p.id ORDER BY p.archived_at DESC"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def remove(self, product_id: str) -> ProductRemoval:
+        with self.db.transaction() as connection:
+            product = connection.execute(
+                "SELECT family_id FROM products WHERE id=?", (product_id,)
+            ).fetchone()
+            if product is None:
+                raise ValueError("product not found")
+            referenced = any(
+                connection.execute(query, (product_id,)).fetchone() is not None
+                for query in (
+                    "SELECT 1 FROM runs WHERE product_id=? LIMIT 1",
+                    "SELECT 1 FROM batch_items WHERE product_id=? LIMIT 1",
+                )
+            )
+            if referenced:
+                connection.execute(
+                    "UPDATE products SET archived_at=COALESCE(archived_at,?),index_status='pending' WHERE id=?",
+                    (now(), product_id),
+                )
+                return ProductRemoval("archived")
+            paths = tuple(
+                Path(str(row["relative_path"]))
+                for row in connection.execute(
+                    "SELECT relative_path FROM product_images WHERE product_id=?", (product_id,)
+                ).fetchall()
+            )
+            connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
+            connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
+            connection.execute("DELETE FROM products WHERE id=?", (product_id,))
+            connection.execute(
+                "DELETE FROM product_families WHERE id=? AND NOT EXISTS "
+                "(SELECT 1 FROM products WHERE family_id=?)",
+                (product["family_id"], product["family_id"]),
+            )
+        return ProductRemoval("deleted", paths)
+
+    def restore(self, product_id: str) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE products SET archived_at=NULL,index_status='pending',updated_at=? "
+                "WHERE id=? AND archived_at IS NOT NULL",
+                (now(), product_id),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("archived product not found")
 
     def get(self, product_id: str) -> dict[str, object]:
         with self.db.connect() as connection:
@@ -307,6 +492,64 @@ class ProductRepository:
         if row is None:
             raise ValueError("product not found")
         return dict(row)
+
+    def set_dimensions(self, product_id: str, dimensions: ProductDimensions) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,dimension_profile='standard',
+                   dimension_labels_json='["\u957f","\u5bbd","\u9ad8"]',dimension_notes='',analysis_json=NULL,
+                   analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                   updated_at=? WHERE id=?""",
+                (
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    now(),
+                    product_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("product not found")
+
+    def set_dimension_selection(
+        self, product_id: str, selection: DimensionSelection
+    ) -> None:
+        dimensions = selection.dimensions
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,dimension_profile=?,
+                   dimension_labels_json=?,dimension_notes=?,analysis_json=NULL,
+                   analysis_status='draft',confirmed_at=NULL,index_status='pending',
+                   updated_at=? WHERE id=?""",
+                (
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    selection.profile,
+                    json.dumps(selection.labels, ensure_ascii=False),
+                    selection.notes,
+                    now(),
+                    product_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise ValueError("product not found")
+
+    def has_dimensions(self, product_id: str) -> bool:
+        product = self.get(product_id)
+        return all(
+            product[key] is not None
+            for key in (
+                "dimension_length",
+                "dimension_width",
+                "dimension_height",
+                "dimension_unit",
+            )
+        )
 
     def image_paths(self, product_id: str) -> list[Path]:
         if self.data_dir is None:
@@ -334,6 +577,20 @@ class ProductRepository:
             raise ValueError("product not found")
 
     def confirm(self, product_id: str, analysis: ProductAnalysis | None = None) -> None:
+        product = self.get(product_id)
+        if not self.has_dimensions(product_id):
+            raise ValueError("请先填写产品长、宽、高和单位")
+        dimensions = ProductDimensions(
+            length=product["dimension_length"],
+            width=product["dimension_width"],
+            height=product["dimension_height"],
+            unit=product["dimension_unit"],
+        )
+        candidate = analysis
+        if candidate is None and product["analysis_json"]:
+            candidate = ProductAnalysis.model_validate_json(str(product["analysis_json"]))
+        if candidate is not None and candidate.dimensions != dimensions:
+            raise ValueError("产品分析尺寸与用户填写不一致")
         if analysis is not None:
             self.save_analysis(product_id, analysis)
         with self.db.transaction() as connection:
@@ -349,6 +606,37 @@ class ProductRepository:
                 (now(), now(), product_id),
             )
 
+    def review_and_confirm(self, product_id: str, review: ProductReview) -> None:
+        selection = review.dimension_selection
+        dimensions = selection.dimensions
+        if review.analysis.dimensions != dimensions:
+            raise ValueError("产品分析尺寸与用户填写不一致")
+        timestamp = now()
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                """UPDATE products SET name=?,dimension_length=?,dimension_width=?,
+                   dimension_height=?,dimension_unit=?,dimension_profile=?,
+                   dimension_labels_json=?,dimension_notes=?,analysis_json=?,
+                   analysis_status='confirmed',confirmed_at=?,index_status='pending',updated_at=?
+                   WHERE id=?""",
+                (
+                    review.product_name,
+                    dimensions.length,
+                    dimensions.width,
+                    dimensions.height,
+                    dimensions.unit,
+                    selection.profile,
+                    json.dumps(selection.labels, ensure_ascii=False),
+                    selection.notes,
+                    review.analysis.model_dump_json(),
+                    timestamp,
+                    timestamp,
+                    product_id,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("产品不存在")
+
     def snapshot(self, product_id: str) -> dict[str, object]:
         with self.db.connect() as connection:
             return self.snapshot_in_transaction(connection, product_id)
@@ -358,18 +646,37 @@ class ProductRepository:
         connection: sqlite3.Connection,
         product_id: str,
     ) -> dict[str, object]:
-        product = connection.execute(
-            "SELECT * FROM products WHERE id=?", (product_id,)
-        ).fetchone()
+        product = connection.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
         if product is None:
             raise ValueError("product not found")
         if product["analysis_status"] != "confirmed":
             raise ValueError("product is not confirmed")
+        if not all(
+            product[key] is not None
+            for key in ("dimension_length", "dimension_width", "dimension_height", "dimension_unit")
+        ):
+            raise ValueError("请先填写产品长、宽、高和单位")
         family = connection.execute(
             "SELECT * FROM product_families WHERE id=?", (product["family_id"],)
         ).fetchone()
         if family is None:
             raise ValueError("product family not found")
+        dimensions = ProductDimensions(
+            length=product["dimension_length"],
+            width=product["dimension_width"],
+            height=product["dimension_height"],
+            unit=product["dimension_unit"],
+        )
+        try:
+            stored_labels = tuple(json.loads(str(product["dimension_labels_json"])))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            stored_labels = ("长", "宽", "高")
+        selection = selection_from_stored(
+            dimensions,
+            str(product["dimension_profile"]),
+            stored_labels,  # type: ignore[arg-type]
+            str(product["dimension_notes"]),
+        )
         return {
             "id": product["id"],
             "family_id": product["family_id"],
@@ -386,6 +693,16 @@ class ProductRepository:
             },
             "user_notes": product["user_notes"],
             "analysis": json.loads(str(product["analysis_json"])),
+            "dimensions": {
+                "length": dimensions.length,
+                "width": dimensions.width,
+                "height": dimensions.height,
+                "unit": dimensions.unit,
+            },
+            "dimension_profile": selection.profile,
+            "dimension_labels": list(selection.labels),
+            "dimension_notes": selection.notes,
+            "dimension_summary": selection.summary,
             "confirmed_at": product["confirmed_at"],
         }
 
@@ -399,6 +716,9 @@ class RunRepository:
         product_id: str,
         snapshot: dict[str, object],
         creative_request: str,
+        *,
+        character_prompt: str = "",
+        fixed_scene_prompt: str = "",
     ) -> str:
         with self.db.transaction() as connection:
             return self.create_in_transaction(
@@ -406,6 +726,8 @@ class RunRepository:
                 product_id,
                 snapshot,
                 creative_request,
+                character_prompt=character_prompt,
+                fixed_scene_prompt=fixed_scene_prompt,
             )
 
     def create_in_transaction(
@@ -414,18 +736,24 @@ class RunRepository:
         product_id: str,
         snapshot: dict[str, object],
         creative_request: str,
+        *,
+        character_prompt: str = "",
+        fixed_scene_prompt: str = "",
+        initial_status: str = "queued",
     ) -> str:
         run_id = str(uuid.uuid4())
         connection.execute(
             """INSERT INTO runs(
-               id,product_id,product_snapshot_json,creative_request,status,
-               current_stage,created_at) VALUES(?,?,?,?,?,?,?)""",
+               id,product_id,product_snapshot_json,creative_request,character_prompt,
+               fixed_scene_prompt,status,current_stage,created_at) VALUES(?,?,?,?,?,?,?,?,?)""",
             (
                 run_id,
                 product_id,
                 json.dumps(snapshot, ensure_ascii=False),
                 creative_request.strip(),
-                "queued",
+                character_prompt.strip(),
+                fixed_scene_prompt.strip(),
+                initial_status,
                 STAGES[0],
                 now(),
             ),
@@ -453,6 +781,28 @@ class RunRepository:
         with self.db.connect() as connection:
             rows = connection.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
         return [dict(row) for row in rows]
+
+    def mark_edit_later(self, run_id: str) -> None:
+        with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] not in {"completed", "completed_with_warnings"}:
+                raise ValueError("run has no completed video")
+            connection.execute(
+                "UPDATE runs SET edit_later_at=COALESCE(edit_later_at, ?) WHERE id=?",
+                (now(), run_id),
+            )
+
+    def clear_edit_later(self, run_id: str) -> None:
+        with self.db.transaction() as connection:
+            changed = connection.execute(
+                "UPDATE runs SET edit_later_at=NULL WHERE id=?", (run_id,)
+            ).rowcount
+        if changed != 1:
+            raise ValueError("run not found")
 
     def list_stages(self, run_id: str) -> list[dict[str, object]]:
         with self.db.connect() as connection:
@@ -494,6 +844,8 @@ class RunRepository:
             run = connection.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
             if run is None:
                 raise ValueError("run not found")
+            if run["status"] == "cancelled":
+                return
             connection.execute(
                 """UPDATE stages SET status='succeeded',lease_owner=NULL,lease_expires_at=NULL
                    WHERE run_id=? AND stage_name=?""",
@@ -513,6 +865,28 @@ class RunRepository:
                 (run_id, next_stage),
             )
             connection.execute("UPDATE runs SET current_stage=? WHERE id=?", (next_stage, run_id))
+
+    def cancel(self, run_id: str) -> None:
+        timestamp = now()
+        with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] not in {"queued", "waiting", "running"}:
+                raise ValueError("run cannot be cancelled")
+            connection.execute(
+                """UPDATE runs SET status='cancelled',error_code=NULL,error_message=NULL,
+                   completed_at=? WHERE id=?""",
+                (timestamp, run_id),
+            )
+            connection.execute(
+                """UPDATE stages SET status='cancelled',not_before_at=NULL,
+                   lease_owner=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL
+                   WHERE run_id=? AND status IN ('pending','waiting','running')""",
+                (run_id,),
+            )
 
     def pending_stage_names(self, run_id: str) -> list[str]:
         with self.db.connect() as connection:
@@ -657,10 +1031,54 @@ class RunRepository:
     def set_terminal(self, run_id: str, warnings: list[str]) -> None:
         status = "completed_with_warnings" if warnings else "completed"
         with self.db.transaction() as connection:
+            run = connection.execute(
+                "SELECT status,character_prompt,fixed_scene_prompt FROM runs WHERE id=?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                raise ValueError("run not found")
+            if run["status"] in {"completed", "completed_with_warnings"}:
+                return
             connection.execute(
                 "UPDATE runs SET status=?,completed_at=? WHERE id=?",
                 (status, now(), run_id),
             )
+            self._remember_prompt_in_transaction(
+                connection, "character", str(run["character_prompt"] or "")
+            )
+            self._remember_prompt_in_transaction(
+                connection, "scene", str(run["fixed_scene_prompt"] or "")
+            )
+
+    @staticmethod
+    def _remember_prompt_in_transaction(
+        connection: sqlite3.Connection, kind: str, value: str
+    ) -> None:
+        normalized = value.strip()
+        if not normalized:
+            return
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        timestamp = now()
+        existing = connection.execute(
+            """SELECT id FROM prompt_presets
+               WHERE kind=? AND value_sha256=? AND deleted_at IS NULL""",
+            (kind, digest),
+        ).fetchone()
+        if existing is not None:
+            connection.execute(
+                "UPDATE prompt_presets SET last_used_at=? WHERE id=?",
+                (timestamp, existing["id"]),
+            )
+            return
+        connection.execute(
+            """INSERT INTO prompt_presets(
+               id,kind,label,value,value_sha256,created_at,last_used_at
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                str(uuid.uuid4()), kind, normalized[:40], normalized, digest,
+                timestamp, timestamp,
+            ),
+        )
 
 
 class ArtifactRepository:

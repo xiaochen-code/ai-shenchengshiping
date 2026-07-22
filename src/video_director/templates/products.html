@@ -6,6 +6,34 @@
 {% set analyzed_products = products | selectattr('analysis_status', 'equalto', 'analyzed') | list %}
 {% set pending_products = (products | length) - (confirmed_products | length) %}
 {% set workspace_mode = request.query_params.get('workspace') == '1' %}
+{% macro dimension_fields(prefix='', product=none) %}
+  {% set profile = product.dimension_profile if product else 'standard' %}
+  <div class="dimension-profile-card field-wide" data-dimension-profile>
+    <div class="dimension-profile-heading">
+      <label class="field"><span>尺寸类型 <em>*</em></span>
+        <select name="{{ prefix }}dimension_profile" data-dimension-profile-select>
+          {% for value, label in [('standard','标准长宽高'),('round','圆形产品'),('long_tool','长柄工具'),('flat','扁平产品'),('bag','包袋'),('apparel','服装'),('cable','线材'),('custom','自定义')] %}
+          <option value="{{ value }}"{% if profile == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field dimension-unit-field"><span>单位 <em>*</em></span>
+        <select name="{{ prefix }}dimension_unit"><option value="cm"{% if not product or product.dimension_unit != 'mm' %} selected{% endif %}>cm</option><option value="mm"{% if product and product.dimension_unit == 'mm' %} selected{% endif %}>mm</option></select>
+      </label>
+    </div>
+    <div class="dimension-profile-values">
+      {% for index in range(1, 4) %}
+      <label class="field" data-dimension-slot="{{ index }}">
+        <span data-dimension-label>{{ product.dimension_labels[index - 1] if product else ['长','宽','高'][index - 1] }}</span>
+        <input name="{{ prefix }}dimension_value_{{ index }}" type="number" min="0.01" step="any" value="{{ product['dimension_value_' ~ index] or '' if product else '' }}" data-dimension-value required>
+        <input name="{{ prefix }}dimension_label_{{ index }}" value="{{ product.dimension_labels[index - 1] if product else '' }}" data-custom-dimension-label placeholder="自定义名称">
+      </label>
+      {% endfor %}
+    </div>
+    <label class="field"><span>尺寸补充说明</span><input name="{{ prefix }}dimension_notes" value="{{ product.dimension_notes or '' if product else '' }}" placeholder="例如：总长包含手柄和工作端"></label>
+    <p class="dimension-preview" data-dimension-summary>保存后，AI 会按这里的真实尺寸设计人物手持和场景比例。</p>
+  </div>
+{% endmacro %}
 {% if not workspace_mode %}
 <section class="cosmic-hero" data-parallax-stage>
   <div class="cosmic-hero-copy">
@@ -72,8 +100,8 @@
       <a class="workflow-step" href="/batches/new">
         <span class="workflow-step-icon"><img src="/static/assets/icons/sliders-horizontal-duotone.svg" alt=""></span>
         <small>03</small>
-        <strong>批量设置</strong>
-        <span class="workflow-step-meta">9:16 · 15 秒 · 预算确认</span>
+        <strong>高级文件导入</strong>
+        <span class="workflow-step-meta">外部简报 · SKU 审核</span>
       </a>
       <img class="workflow-arrow" src="/static/assets/icons/arrow-right.svg" alt="">
 
@@ -112,6 +140,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/></svg>
     创建视频
   </a>
+  {% if not selection_mode and not archived_mode %}
+  <a class="button button-secondary" href="/products?workspace=1&select=1">批量选择</a>
+  {% endif %}
+  <a class="button button-secondary" href="/batches/new">高级文件导入</a>
   <a class="button button-secondary" href="/products/import">批量导入产品</a>
 </header>
 
@@ -154,6 +186,7 @@
     <label class="field"><span>品牌</span><input name="brand" placeholder="例如：ORIGO"></label>
     <label class="field"><span>型号</span><input name="model_number" placeholder="例如：HD01"></label>
     <label class="field"><span>颜色</span><input name="color" placeholder="例如：粉色"></label>
+    {{ dimension_fields() }}
     <label class="field">
       <span>产品事实与禁用宣称</span>
       <textarea name="user_notes" placeholder="只填写确定事实；不确定的容量、材质或功能请明确标注禁用。"></textarea>
@@ -173,12 +206,31 @@
 
 <section class="section-heading" id="product-library">
   <div><h2>已有产品</h2><p>先完成 AI 分析和人工确认，再开始视频生成。</p></div>
+  <a class="button button-secondary" href="/products?workspace=1{% if not archived_mode %}&archived=1{% endif %}">{{ '返回产品库' if archived_mode else '查看已归档产品' }}</a>
   <span>{{ products | length }} 个资产</span>
 </section>
 
-<div class="product-grid">
+{% if selection_mode %}
+<form class="quick-batch-selection-form" method="post" action="/batches/quick/confirm"
+      data-quick-batch-selection data-estimated-cost-per-item="{{ '%.2f' | format(estimated_cost_cny) }}">
+{% endif %}
+<div class="product-grid{% if selection_mode %} product-grid-selection{% endif %}">
 {% for product in products %}
-  <article class="product-card" id="product-{{ product.id }}">
+  <article class="product-card{% if selection_mode %} selection-product-card{% if not product.quick_batch_eligible %} is-ineligible{% endif %}{% endif %}"
+           id="product-{{ product.id }}"{% if selection_mode %} data-selectable-product{% endif %}>
+    {% if selection_mode %}
+    <label class="product-selection-control" for="select-product-{{ product.id }}">
+      <input id="select-product-{{ product.id }}" type="checkbox" name="product_ids"
+             value="{{ product.id }}"{% if not product.quick_batch_eligible %} disabled
+             aria-describedby="selection-reason-{{ product.id }}"{% endif %}>
+      <span class="visually-hidden">选择 {{ product.name }}</span>
+    </label>
+    {% if not product.quick_batch_eligible %}
+    <p class="selection-ineligible-reason" id="selection-reason-{{ product.id }}">
+      <strong>不可选择</strong><span>{{ product.quick_batch_reason }}</span>
+    </p>
+    {% endif %}
+    {% endif %}
     <div class="product-visual">
       {% if product.image_count %}
       <img src="/products/{{ product.id }}/thumbnail" alt="{{ product.name }} 产品图" loading="lazy">
@@ -192,10 +244,15 @@
     <div class="product-body">
       <div class="product-title-row">
         <div><h3>{{ product.name }}</h3><code>ID {{ product.id[:8] }}</code></div>
+        {% if not selection_mode %}
         <a class="icon-button" href="/runs/new?product_id={{ product.id }}" aria-label="用此产品创建视频" title="创建视频">
           <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </a>
+        {% endif %}
       </div>
+      {% if archived_mode and not selection_mode %}
+      <form method="post" action="/products/{{ product.id }}/restore"><button class="button button-secondary" type="submit">恢复产品</button></form>
+      {% else %}
       <div class="product-catalog-meta">
         <span class="sku-chip">{{ product.sku or '待补 SKU' }}</span>
         <span>{{ product.family_name or product.name }}</span>
@@ -205,13 +262,14 @@
       </div>
       {% if product.user_notes %}<p class="product-notes">{{ product.user_notes }}</p>{% else %}<p class="product-notes muted">暂无产品备注</p>{% endif %}
 
+      {% if not selection_mode %}
       <div class="card-actions">
         <form class="progress-form" method="post" action="/products/{{ product.id }}/analyze"
               data-submit-label="正在分析…"
               data-submit-message="AI 正在读取产品图片并整理资料，请勿重复点击。"
               data-status-target="product-status-{{ product.id }}"
               data-running-status="正在分析">
-          <button class="button button-secondary" type="submit">
+          <button class="button button-secondary" type="submit"{% if not product.dimension_unit %} disabled title="请先填写产品长、宽、高和单位"{% endif %}>
             <svg viewBox="0 0 24 24"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3ZM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/></svg>
             {{ '重新分析' if product.analysis_json else 'AI 分析' }} · 预估 ¥{{ '%.2f' | format(cost_by_key.product_analysis) }}
           </button>
@@ -223,13 +281,27 @@
       </div>
 
       <details class="analysis-panel"{% if product.analysis_status == 'analyzed' %} open{% endif %}>
-        <summary><span>产品分析 JSON</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-        {% if product.analysis_json %}
-        <form method="post" action="/products/{{ product.id }}/confirm">
-          <label class="field compact">
-            <span>人工核对后可直接编辑</span>
-            <textarea class="code-editor" name="analysis_json" rows="13" required>{{ product.analysis_json }}</textarea>
-          </label>
+        <summary><span>产品资料与卖点</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+        {% if product.analysis %}
+        <form method="post" action="/products/{{ product.id }}/confirm" class="product-review-form">
+          <div class="review-section"><h4>基本资料</h4>
+            <label class="field"><span>产品名称</span><input name="product_name" value="{{ product.name }}" required></label>
+            <label class="field"><span>产品类别</span><input name="category" value="{{ product.analysis.category }}" required></label>
+            <label class="field field-wide"><span>使用场景/用途（每行一项）</span><textarea name="use_cases" rows="3" required>{{ product.analysis.use_cases | join('\n') }}</textarea></label>
+          </div>
+          <div class="review-section"><h4>外观与识别</h4>
+            <label class="field"><span>外观与结构</span><textarea name="shape_and_structure" rows="4" required>{{ product.analysis.shape_and_structure | join('\n') }}</textarea></label>
+            <label class="field"><span>颜色与材质</span><textarea name="colors_and_materials" rows="4" required>{{ product.analysis.colors_and_materials | join('\n') }}</textarea></label>
+            <label class="field"><span>品牌和可见文字</span><textarea name="brand_text" rows="3">{{ product.analysis.brand_text | join('\n') }}</textarea></label>
+            <label class="field"><span>关键识别特征</span><textarea name="identifying_parts" rows="3" required>{{ product.analysis.identifying_parts | join('\n') }}</textarea></label>
+            <label class="field field-wide"><span>产品外观锁定说明</span><textarea name="appearance_lock" rows="3" minlength="20" required>{{ product.analysis.appearance_lock }}</textarea></label>
+          </div>
+          <div class="review-section"><h4>卖点与限制</h4>
+            <label class="field"><span>允许使用的卖点</span><textarea name="allowed_selling_points" rows="4" required>{{ product.analysis.allowed_selling_points | join('\n') }}</textarea></label>
+            <label class="field"><span>禁止使用的宣称</span><textarea name="forbidden_claims" rows="4">{{ product.analysis.forbidden_claims | join('\n') }}</textarea></label>
+          </div>
+          {{ dimension_fields(product=product) }}
+          <details class="advanced-json"><summary>高级 JSON（仅读）</summary><pre>{{ product.analysis_json }}</pre></details>
           <button class="button button-success" type="submit">
             <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
             保存并确认资料
@@ -239,6 +311,43 @@
         <div class="mini-empty">点击“AI 分析”后，结构化产品资料会显示在这里。</div>
         {% endif %}
       </details>
+      <details id="management-{{ product.id }}" class="product-management"{% if not product.dimension_unit %} open{% endif %}>
+        <summary class="product-management-summary">
+          <span>
+            <strong>{{ '请先补充尺寸' if not product.dimension_unit else '管理产品资料' }}</strong>
+            <small>尺寸 · 产品图片 · 移除</small>
+          </span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="product-management-content">
+          <section class="management-section">
+            <div class="management-section-heading"><strong>产品尺寸</strong><small>尺寸已合并到“产品资料与卖点”中统一保存</small></div>
+            {% if product.dimension_unit %}<p class="dimension-preview">{{ product.dimension_labels | join(' × ') }} · {{ product.dimension_length }} × {{ product.dimension_width }} × {{ product.dimension_height }} {{ product.dimension_unit }}</p>{% endif %}
+            {% if not product.dimension_unit %}<p class="management-warning">填写完整尺寸后才能进行 AI 分析。</p>{% endif %}
+          </section>
+
+          <section class="management-section">
+            <div class="management-section-heading"><strong>产品图片</strong><small>新图片会整组替换现有图片，并要求重新分析</small></div>
+            <form class="replacement-form" method="post" action="/products/{{ product.id }}/images/replace" enctype="multipart/form-data" onsubmit="return confirm('将整组替换现有图片，并要求重新分析，是否继续？')">
+              <label class="compact-upload-zone">
+                <input type="file" name="images" accept="image/png,image/jpeg,image/webp" multiple required data-file-caption="replacement-caption-{{ product.id }}" data-empty-caption="支持 PNG · JPEG · WebP，可多选">
+                <strong>点击选择或拖入新图片</strong>
+                <small id="replacement-caption-{{ product.id }}">支持 PNG · JPEG · WebP，可多选</small>
+              </label>
+              <button class="button button-secondary" type="submit">替换全部图片</button>
+            </form>
+          </section>
+
+          <footer class="danger-zone">
+            <span><strong>移除产品</strong><small>有历史任务时归档，否则彻底删除</small></span>
+            <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('移除后：有历史任务的产品将归档，无历史记录的产品将彻底删除。是否继续？')">
+              <button class="button button-danger" type="submit">移除产品</button>
+            </form>
+          </footer>
+        </div>
+      </details>
+      {% endif %}
+      {% endif %}
     </div>
   </article>
 {% else %}
@@ -249,5 +358,18 @@
   </div>
 {% endfor %}
 </div>
+{% if selection_mode %}
+  <footer class="quick-batch-selection-bar" aria-label="批量选择操作">
+    <div class="selection-cost-copy" aria-live="polite">
+      <strong>已选 <span data-selection-count>0</span> 个产品</strong>
+      <span>单条预估 ¥{{ '%.2f' | format(estimated_cost_cny) }} · 总预估 ¥<span data-selection-total>0.00</span></span>
+    </div>
+    <div class="selection-bar-actions">
+      <a class="button button-secondary" href="/products?workspace=1#product-library">取消选择</a>
+      <button class="button button-primary" type="submit">批量制作视频</button>
+    </div>
+  </footer>
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -52,6 +52,14 @@ class Database:
             "color": "TEXT NOT NULL DEFAULT ''",
             "variant_attributes_json": "TEXT NOT NULL DEFAULT '{}'",
             "index_status": "TEXT NOT NULL DEFAULT 'pending'",
+            "dimension_length": "REAL",
+            "dimension_width": "REAL",
+            "dimension_height": "REAL",
+            "dimension_unit": "TEXT",
+            "dimension_profile": "TEXT NOT NULL DEFAULT 'standard'",
+            "dimension_labels_json": "TEXT NOT NULL DEFAULT '[\"\u957f\",\"\u5bbd\",\"\u9ad8\"]'",
+            "dimension_notes": "TEXT NOT NULL DEFAULT ''",
+            "archived_at": "TEXT",
         }
         columns = self._columns(connection, "products")
         for name, declaration in additions.items():
@@ -115,6 +123,9 @@ class Database:
             "estimated_total_cost": "REAL NOT NULL DEFAULT 0",
             "budget_limit": "REAL",
             "concurrency_limit": "INTEGER NOT NULL DEFAULT 2",
+            "quick_start_key": "TEXT",
+            "quick_request_sha256": "TEXT",
+            "last_scheduled_at": "TEXT",
             "started_at": "TEXT",
             "paused_at": "TEXT",
             "completed_at": "TEXT",
@@ -136,6 +147,33 @@ class Database:
             "CREATE UNIQUE INDEX IF NOT EXISTS ux_batch_items_run_id "
             "ON batch_items(run_id) WHERE run_id IS NOT NULL"
         )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_batches_quick_start_key "
+            "ON batches(quick_start_key) WHERE quick_start_key IS NOT NULL"
+        )
+
+    def _migrate_generation_controls(self, connection: sqlite3.Connection) -> None:
+        additions = {
+            "runs": {
+                "character_prompt": "TEXT NOT NULL DEFAULT ''",
+                "fixed_scene_prompt": "TEXT NOT NULL DEFAULT ''",
+                "edit_later_at": "TEXT",
+            },
+            "batches": {
+                "consecutive_failure_count": "INTEGER NOT NULL DEFAULT 0",
+                "auto_paused_at": "TEXT",
+                "auto_pause_reason": "TEXT",
+            },
+            "batch_items": {
+                "terminal_counted_at": "TEXT",
+            },
+        }
+        for table, columns in additions.items():
+            for name, declaration in columns.items():
+                if name not in self._columns(connection, table):
+                    connection.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
+                    )
 
     def migrate(self) -> None:
         with self.connect() as connection:
@@ -144,4 +182,5 @@ class Database:
             )
             self._migrate_product_catalog(connection)
             self._migrate_batch_orchestration(connection)
+            self._migrate_generation_controls(connection)
             connection.commit()

@@ -7,6 +7,7 @@ from PIL import Image
 from pydantic import SecretStr
 
 from video_director.config import Settings
+from video_director.catalog import ProductDimensions
 from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
 from video_director.providers.seedance import SeedanceTask
 from video_director.web import build_services
@@ -14,14 +15,16 @@ from video_director.web import build_services
 FIXTURE_VIDEO = Path(__file__).parent / "fixtures" / "seedance-sample.mp4"
 
 
-def png() -> bytes:
+def png(color: str = "white") -> bytes:
     output = BytesIO()
-    Image.new("RGB", (64, 64), "white").save(output, format="PNG")
+    Image.new("RGB", (64, 64), color).save(output, format="PNG")
     return output.getvalue()
 
 
 def product_analysis() -> ProductAnalysis:
     return ProductAnalysis(
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["人物手持时保持约25厘米长度的真实比例"],
         category="drinkware",
         use_cases=["hydration"],
         shape_and_structure=["tall body"],
@@ -83,7 +86,7 @@ def storyboard() -> Storyboard:
                 sound="city ambience and light music",
                 selling_point="easy to carry" if number >= 3 else "problem hook",
                 transition="match cut",
-                asset_aliases=["@画板", "@参考产品图"] if number >= 3 else ["@画板"],
+                asset_aliases=["@画板", "@产品图"] if number >= 3 else ["@画板"],
             )
             for number in range(1, 9)
         ],
@@ -105,7 +108,7 @@ class FakeOpenAI:
 
     def generate_board(self, prompt, image_paths):
         self.board_image_paths = list(image_paths)
-        return png()
+        return png("blue")
 
 
 class FakeSeedance:
@@ -174,6 +177,9 @@ class LocalSystem:
                 stored.sha256,
                 index,
             )
+        self.services.products.set_dimensions(
+            product_id, ProductDimensions(length=25, width=8, height=10, unit="cm")
+        )
         self.services.products.save_analysis(product_id, product_analysis())
         self.services.products.confirm(product_id)
         return product_id

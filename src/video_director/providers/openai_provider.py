@@ -12,10 +12,10 @@ from openai import (
     RateLimitError,
 )
 from PIL import Image, ImageOps
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from video_director.config import Settings
-from video_director.models import Storyboard, StoryboardDraft, normalize_storyboard
+from video_director.models import CreativePlan, Storyboard, StoryboardDraft, normalize_storyboard
 from video_director.providers.errors import TransientProviderError
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -54,22 +54,30 @@ class OpenAIProvider:
                 }
             )
         parse_type = StoryboardDraft if schema_type is Storyboard else schema_type
-        max_output_tokens = (
-            self.settings.openai_storyboard_max_output_tokens
-            if schema_type is Storyboard
-            else self.settings.openai_max_output_tokens
-        )
-        try:
-            response = self.client.responses.parse(
-                model=self.settings.openai_reasoning_model,
-                reasoning={"effort": self.settings.openai_reasoning_effort},
-                instructions=instructions,
-                input=[{"role": "user", "content": content}],
-                text_format=parse_type,
-                max_output_tokens=max_output_tokens,
-            )
-        except TRANSIENT_ERRORS as error:
-            raise TransientProviderError(str(error)) from error
+        if schema_type is Storyboard:
+            max_output_tokens = self.settings.openai_storyboard_max_output_tokens
+        elif schema_type is CreativePlan:
+            max_output_tokens = self.settings.openai_creative_plan_max_output_tokens
+        else:
+            max_output_tokens = self.settings.openai_max_output_tokens
+        max_attempts = 2 if schema_type is CreativePlan else 1
+        for attempt in range(max_attempts):
+            try:
+                response = self.client.responses.parse(
+                    model=self.settings.openai_reasoning_model,
+                    reasoning={"effort": self.settings.openai_reasoning_effort},
+                    instructions=instructions,
+                    input=[{"role": "user", "content": content}],
+                    text_format=parse_type,
+                    max_output_tokens=max_output_tokens,
+                )
+                break
+            except ValidationError as error:
+                is_truncated = "EOF while parsing" in str(error)
+                if not is_truncated or attempt + 1 == max_attempts:
+                    raise
+            except TRANSIENT_ERRORS as error:
+                raise TransientProviderError(str(error)) from error
         if response.output_parsed is None:
             raise ValueError("structured provider returned no parsed output")
         if schema_type is Storyboard:

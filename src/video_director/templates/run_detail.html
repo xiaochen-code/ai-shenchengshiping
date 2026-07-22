@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}任务 {{ run.id[:8] }} · 欧智{% endblock %}
-{% block head %}{% if run.status in ['queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block head %}{% if run.status in ['waiting', 'queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
 <header class="page-heading task-heading">
   <div>
     <a class="back-link" href="/runs"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>返回任务列表</a>
     <span class="eyebrow">TASK {{ run.id[:8] }}</span>
     <h1>视频生成详情</h1>
-    <p>创建于 {{ run.created_at[:16] | replace('T', ' ') }} · 页面在生成期间每 3 秒自动更新</p>
+    <p>创建于 {{ run.created_at_display }}（北京时间） · 页面在生成期间每 3 秒自动更新</p>
   </div>
   <span class="status-badge status-{{ run.status }} status-large">{{ status_labels.get(run.status, run.status) }}</span>
 </header>
@@ -25,6 +25,19 @@
     <div><dt>输出规格</dt><dd>15 秒 · 9:16</dd></div>
   </dl>
 </section>
+
+{% if run.status in ['waiting', 'queued', 'running'] %}
+<section class="alert alert-warning run-stop-alert">
+  <svg viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/><circle cx="12" cy="12" r="9"/></svg>
+  <div><strong>需要中止这条任务？</strong><p>停止后本地 Worker 不再推进后续阶段。已提交到 Seedance 的任务可能仍继续运行和计费。</p></div>
+  <form method="post" action="/runs/{{ run.id }}/cancel" onsubmit="return confirm('确定停止生成？已提交到 Seedance 的任务可能仍继续运行和计费。')"><button class="button button-danger" type="submit">停止生成</button></form>
+</section>
+{% elif run.status == 'cancelled' %}
+<section class="alert alert-warning">
+  <svg viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/><circle cx="12" cy="12" r="9"/></svg>
+  <div><strong>任务已停止</strong><p>本地生成链路已停止，不会再执行后续阶段。如果此前已提交 Seedance，平台侧可能仍继续运行和计费。</p></div>
+</section>
+{% endif %}
 
 <section class="panel task-cost-panel">
   <div class="cost-breakdown-heading">
@@ -61,7 +74,7 @@
           {% if stage.status == 'succeeded' %}<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>{% elif stage.status == 'running' %}<span class="spinner"></span>{% else %}{{ loop.index }}{% endif %}
         </span>
         <div class="stage-copy">
-          <div><strong>{{ stage_labels.get(stage.stage_name, stage.stage_name) }}</strong><span class="stage-state">{% if stage.status == 'succeeded' %}已完成{% elif stage.status == 'running' %}执行中{% elif stage.status == 'pending' %}等待执行{% elif stage.status == 'failed' %}失败{% else %}未开始{% endif %}</span></div>
+          <div><strong>{{ stage_labels.get(stage.stage_name, stage.stage_name) }}</strong><span class="stage-state">{% if stage.status == 'succeeded' %}已完成{% elif stage.status == 'running' %}执行中{% elif stage.status == 'pending' %}等待执行{% elif stage.status == 'failed' %}失败{% elif stage.status == 'cancelled' %}已停止{% else %}未开始{% endif %}</span></div>
           <small>尝试 {{ stage.attempt_count }} 次{% if stage.error_message %} · {{ stage.error_message }}{% endif %}</small>
         </div>
       </li>
@@ -76,10 +89,25 @@
         <div><span class="panel-icon success"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span><div><h2>最终成片</h2><p>视频已完成并保存到本机。</p></div></div>
       </div>
       <div class="video-frame"><video controls preload="metadata" src="/runs/{{ run.id }}/video"></video></div>
-      <a class="button button-primary button-full" href="/runs/{{ run.id }}/video" download>
+      <a class="button button-primary button-full" href="/runs/{{ run.id }}/video/download" download>
         <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>
         下载 MP4 成片
       </a>
+      {% if run.edit_later_at %}
+      <form class="edit-later-form" method="post" action="/runs/{{ run.id }}/edit-later/clear">
+        <button class="button button-secondary button-full edit-later-active" type="submit">✓ 已标记待剪辑·点击取消</button>
+      </form>
+      {% else %}
+      <form class="edit-later-form" method="post" action="/runs/{{ run.id }}/edit-later">
+        <button class="button button-secondary button-full" type="submit">待会下载剪辑</button>
+      </form>
+      {% endif %}
+    </section>
+    {% elif run.status == 'cancelled' %}
+    <section class="waiting-card stopped-card">
+      <span class="waiting-orbit"><svg viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/><circle cx="12" cy="12" r="9"/></svg></span>
+      <h2>生成已停止</h2>
+      <p>已保留停止前生成的本地资料。</p>
     </section>
     {% else %}
     <section class="waiting-card">

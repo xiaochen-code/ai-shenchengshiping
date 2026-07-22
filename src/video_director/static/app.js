@@ -12,9 +12,11 @@ document.querySelectorAll("[data-file-caption]").forEach((input) => {
   input.addEventListener("change", () => {
     const caption = document.getElementById(input.dataset.fileCaption);
     if (!caption) return;
-    caption.textContent = input.files.length
-      ? input.files[0].name
-      : input.dataset.emptyCaption;
+    caption.textContent = input.files.length > 1
+      ? `已选择 ${input.files.length} 张图片`
+      : input.files.length
+        ? input.files[0].name
+        : input.dataset.emptyCaption;
   });
 });
 
@@ -31,6 +33,26 @@ if (workspaceQuery && document.querySelector(".workspace-home")) {
   document.querySelectorAll(".product-card").forEach((card) => {
     card.hidden = !card.textContent.toLocaleLowerCase().includes(workspaceQuery);
   });
+}
+
+const selectionForm = document.querySelector("[data-quick-batch-selection]");
+if (selectionForm) {
+  const boxes = [...selectionForm.querySelectorAll('input[name="product_ids"]:not(:disabled)')];
+  const count = selectionForm.querySelector("[data-selection-count]");
+  const total = selectionForm.querySelector("[data-selection-total]");
+  const submit = selectionForm.querySelector('[type="submit"]');
+  const perItem = Number(selectionForm.dataset.estimatedCostPerItem);
+  const refresh = () => {
+    const selected = boxes.filter((box) => box.checked).length;
+    count.textContent = String(selected);
+    total.textContent = (selected * perItem).toFixed(2);
+    submit.disabled = selected === 0;
+    boxes.forEach((box) => {
+      box.closest("[data-selectable-product]")?.classList.toggle("is-selected", box.checked);
+    });
+  };
+  boxes.forEach((box) => box.addEventListener("change", refresh));
+  refresh();
 }
 
 document.querySelectorAll("[data-product-picker]").forEach((picker) => {
@@ -224,3 +246,131 @@ if (!reducedMotion.matches) {
     });
   });
 }
+
+document.querySelectorAll("[data-quick-confirm]").forEach((form) => {
+  const defaultInput = form.querySelector("[data-quick-default-count]");
+  const overrides = [...form.querySelectorAll("[data-quick-variant-count]")];
+  const totalTargets = form.querySelectorAll("[data-quick-video-total], [data-quick-submit-total]");
+  const costTarget = form.querySelector("[data-quick-total-cost]");
+  const budgetInput = form.querySelector('input[name="budget_limit"]');
+  const unitCost = Number(form.dataset.costPerItem || 0);
+
+  const recalculate = () => {
+    const fallback = Math.min(10, Math.max(1, Number(defaultInput?.value || 1)));
+    const total = overrides.reduce((sum, input) => {
+      const raw = input.value.trim();
+      const count = raw ? Math.min(10, Math.max(1, Number(raw))) : fallback;
+      return sum + (Number.isFinite(count) ? count : fallback);
+    }, 0);
+    const cost = (total * unitCost).toFixed(2);
+    totalTargets.forEach((target) => { target.textContent = String(total); });
+    if (costTarget) costTarget.textContent = cost;
+    if (budgetInput) {
+      budgetInput.min = cost;
+      budgetInput.value = cost;
+    }
+  };
+
+  defaultInput?.addEventListener("input", recalculate);
+  overrides.forEach((input) => input.addEventListener("input", recalculate));
+});
+
+document.querySelectorAll("[data-folder-unit]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll("[data-folder-unit-select]").forEach((select) => {
+      select.value = button.dataset.folderUnit;
+    });
+  });
+});
+
+document.querySelector("[data-folder-clear-dimensions]")?.addEventListener("click", () => {
+  document.querySelectorAll('.folder-preview-table input[type="number"]').forEach((input) => {
+    input.value = "";
+  });
+});
+
+document.querySelector("[data-folder-profile]")?.addEventListener("change", (event) => {
+  document.querySelectorAll("[data-folder-profile-select]").forEach((select) => {
+    select.value = event.target.value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+});
+
+const dimensionProfiles = {
+  standard: { title: "标准长宽高", labels: ["长", "宽", "高"] },
+  round: { title: "圆形产品", labels: ["直径", "高度"] },
+  long_tool: { title: "长柄工具", labels: ["总长", "最大宽度", "最大厚度"] },
+  flat: { title: "扁平产品", labels: ["长", "宽", "厚度"] },
+  bag: { title: "包袋", labels: ["宽", "高", "厚度"] },
+  apparel: { title: "服装", labels: ["衣长", "胸宽", "袖长"] },
+  cable: { title: "线材", labels: ["总长", "线径"] },
+  custom: { title: "自定义尺寸", labels: ["尺寸1", "尺寸2", "尺寸3"] },
+};
+
+document.querySelectorAll("[data-dimension-profile]").forEach((container) => {
+  const select = container.querySelector("[data-dimension-profile-select]");
+  const slots = [...container.querySelectorAll("[data-dimension-slot]")];
+  const summary = container.querySelector("[data-dimension-summary]");
+  const unit = container.querySelector('select[name$="dimension_unit"]');
+
+  const refresh = () => {
+    const profile = dimensionProfiles[select?.value] || dimensionProfiles.standard;
+    const isCustom = select?.value === "custom";
+    slots.forEach((slot, index) => {
+      const customLabel = slot.querySelector("[data-custom-dimension-label]");
+      const value = slot.querySelector("[data-dimension-value]");
+      const hidden = index >= profile.labels.length;
+      slot.hidden = hidden;
+      if (value) value.required = !hidden;
+      if (customLabel) {
+        customLabel.hidden = !isCustom;
+        customLabel.required = isCustom && !hidden;
+      }
+      const label = isCustom ? customLabel?.value.trim() : profile.labels[index];
+      const target = slot.querySelector("[data-dimension-label]");
+      if (target) target.textContent = label || `尺寸${index + 1}`;
+    });
+    const parts = slots
+      .filter((slot) => !slot.hidden)
+      .map((slot, index) => {
+        const customLabel = slot.querySelector("[data-custom-dimension-label]");
+        const label = isCustom ? customLabel?.value.trim() : profile.labels[index];
+        const value = slot.querySelector("[data-dimension-value]")?.value.trim();
+        return label && value ? `${label} ${value} ${unit?.value || "cm"}` : "";
+      })
+      .filter(Boolean);
+    if (summary) {
+      summary.textContent = parts.length
+        ? `${profile.title}：${parts.join("，")}`
+        : "填写尺寸后，AI 会按真实比例设计人物手持和场景构图。";
+    }
+  };
+
+  select?.addEventListener("change", refresh);
+  container.querySelectorAll("input, select").forEach((input) => {
+    input.addEventListener("input", refresh);
+    input.addEventListener("change", refresh);
+  });
+  refresh();
+});
+
+const handbookDialog = document.querySelector("#user-handbook-dialog");
+const closeHandbook = () => {
+  if (handbookDialog?.open) handbookDialog.close();
+};
+
+document.querySelectorAll("[data-handbook-open]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!handbookDialog) return;
+    if (typeof handbookDialog.showModal === "function") handbookDialog.showModal();
+    else handbookDialog.setAttribute("open", "");
+  });
+});
+
+document.querySelectorAll("[data-handbook-close]").forEach((button) => {
+  button.addEventListener("click", closeHandbook);
+});
+
+handbookDialog?.addEventListener("click", (event) => {
+  if (event.target === handbookDialog) closeHandbook();
+});

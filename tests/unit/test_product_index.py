@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from pydantic import SecretStr
 
 from video_director.db import Database
+from video_director.catalog import ProductDimensions
 from video_director.models import ProductAnalysis
 from video_director.product_index import ProductVectorIndex, VectorHit
 from video_director.providers.openai_provider import OpenAIProvider
@@ -39,9 +40,16 @@ class FakeTransport:
 
 def analysis() -> ProductAnalysis:
     return ProductAnalysis(
-        category="dryer", use_cases=["travel"], shape_and_structure=["compact"],
-        colors_and_materials=["pink"], brand_text=["ORIGO"], identifying_parts=["handle"],
-        allowed_selling_points=["portable"], forbidden_claims=["silent"],
+        dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
+        scale_constraints=["人物手持时保持约25厘米长度的真实比例"],
+        category="dryer",
+        use_cases=["travel"],
+        shape_and_structure=["compact"],
+        colors_and_materials=["pink"],
+        brand_text=["ORIGO"],
+        identifying_parts=["handle"],
+        allowed_selling_points=["portable"],
+        forbidden_claims=["silent"],
         appearance_lock="Preserve the visible product identity and proportions.",
     )
 
@@ -51,11 +59,18 @@ def test_rebuild_indexes_only_confirmed_skus_and_removes_stale_points(tmp_path: 
     database.migrate()
     products = ProductRepository(database)
     product_id = products.create(
-        "Pink Dryer", "", sku="HD-PINK-01", family_name="Portable Dryer",
-        brand="ORIGO", model_number="HD01", color="Pink",
-        family_selling_points=["便携"], family_forbidden_claims=["禁止编造功率"],
+        "Pink Dryer",
+        "",
+        sku="HD-PINK-01",
+        family_name="Portable Dryer",
+        brand="ORIGO",
+        model_number="HD01",
+        color="Pink",
+        family_selling_points=["便携"],
+        family_forbidden_claims=["禁止编造功率"],
     )
     products.replace_aliases(product_id, ["PINK-DRYER"])
+    products.set_dimensions(product_id, ProductDimensions(length=25, width=8, height=10, unit="cm"))
     products.save_analysis(product_id, analysis())
     products.confirm(product_id)
     products.create("Legacy Product", "")
@@ -99,9 +114,11 @@ def test_openai_embedder_uses_configured_model_and_dimensions(tmp_path: Path) ->
     vectors = OpenAIProvider(settings, client=client).embed(["first", "second"])
 
     assert vectors == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-    assert calls == [{
-        "input": ["first", "second"],
-        "model": "text-embedding-3-small",
-        "dimensions": 3,
-        "encoding_format": "float",
-    }]
+    assert calls == [
+        {
+            "input": ["first", "second"],
+            "model": "text-embedding-3-small",
+            "dimensions": 3,
+            "encoding_format": "float",
+        }
+    ]

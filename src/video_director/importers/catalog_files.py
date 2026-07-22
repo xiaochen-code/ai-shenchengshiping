@@ -7,12 +7,18 @@ from openpyxl import Workbook, load_workbook
 from pydantic import ValidationError
 
 from video_director.catalog import CatalogImportIssue, CatalogRow
+from video_director.dimension_profiles import parse_dimension_selection
 
 HEADERS = (
     "SKU", "产品名称", "系列", "品牌", "型号", "颜色", "规格JSON",
+    "长度", "宽度", "高度", "尺寸单位",
+    "尺寸类型", "尺寸名称1", "尺寸名称2", "尺寸名称3", "尺寸说明",
     "系列共用卖点", "系列禁用声明", "别名", "图片", "产品备注",
 )
-SIMPLE_HEADERS = ("SKU", "产品名称", "图片")
+SIMPLE_HEADERS = (
+    "SKU", "产品名称", "图片", "长度", "宽度", "高度", "尺寸单位", "尺寸类型",
+    "尺寸名称1", "尺寸名称2", "尺寸名称3", "尺寸说明",
+)
 REQUIRED_HEADERS = frozenset({"SKU", "产品名称"})
 
 
@@ -28,6 +34,26 @@ def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
         for key, value in attributes.items()
     ):
         raise ValueError("规格JSON必须是字符串键值对象")
+    raw_dimensions = [values.get("长度"), values.get("宽度"), values.get("高度"), values.get("尺寸单位")]
+    dimensions = None
+    dimension_profile = str(values.get("尺寸类型") or "standard").strip()
+    dimension_labels = ["长", "宽", "高"]
+    dimension_notes = str(values.get("尺寸说明") or "").strip()
+    if any(value not in (None, "") for value in raw_dimensions):
+        selection = parse_dimension_selection({
+            "dimension_profile": dimension_profile,
+            "dimension_value_1": values.get("长度"),
+            "dimension_value_2": values.get("宽度"),
+            "dimension_value_3": values.get("高度"),
+            "dimension_unit": values.get("尺寸单位"),
+            "dimension_label_1": values.get("尺寸名称1"),
+            "dimension_label_2": values.get("尺寸名称2"),
+            "dimension_label_3": values.get("尺寸名称3"),
+            "dimension_notes": dimension_notes,
+        })
+        dimensions = selection.dimensions
+        dimension_profile = selection.profile
+        dimension_labels = list(selection.labels)
     return CatalogRow(
         source_row=source_row,
         sku=str(values.get("SKU") or "").strip(),
@@ -36,6 +62,10 @@ def _row(source_row: int, values: dict[str, object]) -> CatalogRow:
         brand=str(values.get("品牌") or "").strip(),
         model_number=str(values.get("型号") or "").strip(),
         color=str(values.get("颜色") or "").strip(),
+        dimensions=dimensions,
+        dimension_profile=dimension_profile,
+        dimension_labels=dimension_labels,
+        dimension_notes=dimension_notes,
         variant_attributes=attributes,
         family_selling_points=_split(values.get("系列共用卖点")),
         family_forbidden_claims=_split(values.get("系列禁用声明")),
@@ -115,6 +145,7 @@ def _build_template(headers: tuple[str, ...], sample: tuple[str, ...]) -> bytes:
             ("产品名称", "必填；系列留空时自动使用产品名称"),
             ("图片", "填写 ZIP 内文件名或公开 HTTPS 地址；文件名需同时上传 ZIP"),
             ("规格JSON", "可选；留空按空规格处理"),
+            ("长度/宽度/高度/尺寸单位", "AI 分析前必填；单位仅支持 mm 或 cm"),
         ],
     )
     output = BytesIO()
@@ -125,7 +156,10 @@ def _build_template(headers: tuple[str, ...], sample: tuple[str, ...]) -> bytes:
 def build_simple_catalog_template() -> bytes:
     return _build_template(
         SIMPLE_HEADERS,
-        ("HD-PINK-01", "粉色吹风机", "HD-PINK-01__01.png"),
+        (
+            "HD-PINK-01", "粉色吹风机", "HD-PINK-01__01.png",
+            "25", "8", "10", "cm", "standard", "", "", "", "",
+        ),
     )
 
 
@@ -134,7 +168,9 @@ def build_catalog_template() -> bytes:
         HEADERS,
         (
             "HD-PINK-01", "粉色吹风机", "便携吹风机", "ORIGO", "HD01",
-            "粉色", '{"voltage":"220V"}', "便携", "禁止编造功率",
+            "粉色", '{"voltage":"220V"}', 25, 8, 10, "cm",
+            "standard", "", "", "", "",
+            "便携", "禁止编造功率",
             "PINK-DRYER", "HD-PINK-01__01.png", "禁止编造未提供参数",
         ),
     )

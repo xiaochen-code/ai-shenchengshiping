@@ -1,10 +1,13 @@
 from dataclasses import dataclass
 import csv
+from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+from zoneinfo import ZoneInfo
 
 import httpx
 from qdrant_client import QdrantClient
@@ -15,8 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.batch_budget import BatchBudgetService
 from video_director.batch_files import build_batch_template
-from video_director.catalog_images import SafeImageFetcher, validate_image
+from video_director.catalog_images import ImageZipLimits, SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
+from video_director.catalog import ProductDimensions
 from video_director.batch_repos import BatchRepository
 from video_director.batch_scheduler import BatchScheduler
 from video_director.batch_service import BatchService
@@ -27,11 +31,20 @@ from video_director.importers.catalog_files import (
 )
 from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
+from video_director.prompt_presets import PromptPresetRepository
+from video_director.product_folder_import import ProductFolderImporter
+from video_director.product_review import parse_product_review
+from video_director.product_analysis_queue import ProductAnalysisQueue
 from video_director.providers.errors import TransientProviderError
+from video_director.quick_batch import (
+    QuickBatchService,
+    QuickBatchStartKeyError,
+    QuickBatchValidationError,
+)
 from video_director.config import Settings
 from video_director.db import Database
+from video_director.dimension_profiles import parse_dimension_selection
 from video_director.media import MediaValidator
-from video_director.models import ProductAnalysis
 from video_director.providers.openai_provider import OpenAIProvider
 from video_director.providers.seedance import SeedanceProvider
 from video_director.repos import (
@@ -48,9 +61,22 @@ from video_director.workflow import StageHandlers, Worker
 ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=ROOT / "templates")
 router = APIRouter()
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 XLSX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
+OPTIONAL_HEADSCARF_WOMAN_PROMPT = (
+    "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
+    "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
+    "真人电商广告摄影风格。"
+)
+
+
+def format_beijing_time(value: object) -> str:
+    parsed = datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M")
 
 STAGE_LABELS = {
     "prepare_input": "固化产品输入",
@@ -79,12 +105,14 @@ STAGE_COST_LABELS = {
 }
 
 STATUS_LABELS = {
+    "waiting": "等待调度",
     "queued": "等待执行",
     "running": "生成中",
     "completed": "已完成",
     "completed_with_warnings": "完成但有提醒",
     "failed": "执行失败",
     "submission_unknown": "提交状态未知",
+    "cancelled": "已停止",
 }
 
 
@@ -106,7 +134,11 @@ class Services:
     batch_service: BatchService
     batch_budget: BatchBudgetService
     batch_scheduler: BatchScheduler
+    quick_batch: QuickBatchService
     product_index: ProductVectorIndex
+    prompt_presets: PromptPresetRepository
+    product_folder_importer: ProductFolderImporter
+    product_analysis_queue: ProductAnalysisQueue
 
 
 def cost_context(settings: Settings) -> dict[str, object]:
@@ -182,6 +214,8 @@ def build_services(
         runs,
         settings.global_batch_concurrency,
     )
+    product_service = ProductService(products, openai)
+    product_analysis_queue = ProductAnalysisQueue(db, product_service, products)
     return Services(
         settings=settings,
         db=db,
@@ -190,13 +224,14 @@ def build_services(
         runs=runs,
         artifacts=artifacts,
         attempts=attempts,
-        product_service=ProductService(products, openai),
+        product_service=product_service,
         worker=Worker(
             runs,
             handlers.mapping(),
             store,
             settings.worker_lease_seconds,
             batch_scheduler,
+            analysis_queue=product_analysis_queue,
         ),
         catalog_importer=CatalogImporter(products, store, settings, image_fetcher),
         batches=batches,
@@ -209,7 +244,21 @@ def build_services(
         ),
         batch_budget=batch_budget,
         batch_scheduler=batch_scheduler,
+        quick_batch=QuickBatchService(db, settings, products, runs),
         product_index=product_index,
+        prompt_presets=PromptPresetRepository(db),
+        product_folder_importer=ProductFolderImporter(
+            store,
+            products,
+            ImageZipLimits(
+                settings.catalog_zip_max_bytes,
+                settings.catalog_unpacked_max_bytes,
+                settings.catalog_max_files,
+                settings.catalog_image_max_bytes,
+            ),
+            settings.catalog_import_preview_ttl_seconds,
+        ),
+        product_analysis_queue=product_analysis_queue,
     )
 
 
@@ -230,11 +279,44 @@ def root() -> RedirectResponse:
 @router.get("/products", response_class=HTMLResponse)
 def products_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
+    archived_mode = request.query_params.get("archived") == "1"
+    workspace_mode = request.query_params.get("workspace") == "1"
+    selection_mode = workspace_mode and request.query_params.get("select") == "1"
+    products = (
+        services.products.list_archived()
+        if archived_mode
+        else services.products.list_all()
+    )
+    for product in products:
+        reasons = QuickBatchService.ineligibility_reasons(product)
+        product["quick_batch_eligible"] = not reasons
+        product["quick_batch_reason"] = "；".join(reasons)
+        product["analysis"] = (
+            json.loads(str(product["analysis_json"])) if product["analysis_json"] else None
+        )
+        profile = str(product.get("dimension_profile") or "standard")
+        product["dimension_value_1"] = product.get("dimension_length")
+        product["dimension_value_2"] = (
+            product.get("dimension_height")
+            if profile == "round"
+            else product.get("dimension_width")
+        )
+        product["dimension_value_3"] = (
+            None if profile in {"round", "cable"} else product.get("dimension_height")
+        )
+        try:
+            product["dimension_labels"] = json.loads(
+                str(product.get("dimension_labels_json") or '["长","宽","高"]')
+            )
+        except json.JSONDecodeError:
+            product["dimension_labels"] = ["长", "宽", "高"]
     return templates.TemplateResponse(
         request,
         "products.html",
         {
-            "products": services.products.list_all(),
+            "products": products,
+            "archived_mode": archived_mode,
+            "selection_mode": selection_mode,
             **cost_context(services.settings),
         },
     )
@@ -272,6 +354,158 @@ async def create_batch(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     return RedirectResponse(f"/batches/{batch_id}/review", status_code=303)
+
+
+def quick_batch_confirmation_response(
+    request: Request,
+    *,
+    preview: object | None,
+    issues: list[str] | None = None,
+    global_creative_request: str = "",
+    overrides: dict[str, str] | None = None,
+    budget_limit: str | float | None = None,
+    concurrency_limit: str | int | None = None,
+    start_key: str = "",
+    status_code: int = 200,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "quick_batch_confirm.html",
+        {
+            "preview": preview,
+            "issues": issues or [],
+            "global_creative_request": global_creative_request,
+            "overrides": overrides or {},
+            "budget_limit": budget_limit,
+            "concurrency_limit": concurrency_limit,
+            "start_key": start_key,
+            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
+            "character_presets": request.app.state.services.prompt_presets.list_active("character"),
+            "scene_presets": request.app.state.services.prompt_presets.list_active("scene"),
+        },
+        status_code=status_code,
+    )
+
+
+def quick_batch_issue_messages(error: ValueError) -> list[str]:
+    if isinstance(error, QuickBatchValidationError):
+        return [
+            f"{issue.product_name or issue.product_id}：{issue.reason}"
+            for issue in error.issues
+        ]
+    return [str(error)]
+
+
+@router.get("/batches/quick/confirm")
+def quick_batch_confirm_get() -> RedirectResponse:
+    return RedirectResponse("/products?workspace=1&select=1", status_code=303)
+
+
+@router.post("/batches/quick/confirm", response_class=HTMLResponse)
+def quick_batch_confirm(
+    request: Request,
+    product_ids: Annotated[list[str] | None, Form()] = None,
+) -> HTMLResponse:
+    try:
+        preview = request.app.state.services.quick_batch.preview(product_ids or [])
+    except ValueError as error:
+        return quick_batch_confirmation_response(
+            request,
+            preview=None,
+            issues=quick_batch_issue_messages(error),
+            status_code=422,
+        )
+    return quick_batch_confirmation_response(
+        request,
+        preview=preview,
+        start_key=uuid4().hex,
+    )
+
+
+@router.post("/batches/quick/start")
+async def quick_batch_start(request: Request) -> Response:
+    services: Services = request.app.state.services
+    form = await request.form()
+    product_ids = [str(value) for value in form.getlist("product_ids")]
+    global_request = str(form.get("global_creative_request", ""))
+    unique_ids = list(dict.fromkeys(product_ids))
+    overrides = {
+        product_id: str(form.get(f"creative_request__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    global_character_prompt = str(form.get("global_character_prompt", ""))
+    character_overrides = {
+        product_id: str(form.get(f"character_prompt__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    global_fixed_scene_prompt = str(form.get("global_fixed_scene_prompt", ""))
+    scene_overrides = {
+        product_id: str(form.get(f"fixed_scene_prompt__{product_id}", ""))
+        for product_id in unique_ids
+    }
+    default_variant_value = str(form.get("default_variant_count", "1"))
+    budget_value = str(form.get("budget_limit", ""))
+    concurrency_value = str(form.get("concurrency_limit", ""))
+    start_key = str(form.get("start_key", ""))
+    try:
+        if not product_ids:
+            raise ValueError("请至少选择一个可生成产品")
+        try:
+            default_variant_count = int(default_variant_value)
+        except ValueError as error:
+            raise ValueError("每个产品生成数量必须是整数") from error
+        variant_count_overrides: dict[str, int] = {}
+        for product_id in unique_ids:
+            value = str(form.get(f"variant_count__{product_id}", "")).strip()
+            if not value:
+                continue
+            try:
+                variant_count_overrides[product_id] = int(value)
+            except ValueError as error:
+                raise ValueError("单个产品生成数量必须是整数") from error
+        try:
+            budget_limit = float(budget_value)
+        except ValueError as error:
+            raise ValueError("预算上限必须是数字") from error
+        try:
+            concurrency_limit = int(concurrency_value)
+        except ValueError as error:
+            raise ValueError("并发必须是整数") from error
+        batch_id = services.quick_batch.start(
+            product_ids,
+            global_request,
+            overrides,
+            budget_limit,
+            concurrency_limit,
+            default_variant_count=default_variant_count,
+            per_product_variant_counts=variant_count_overrides,
+            global_character_prompt=global_character_prompt,
+            global_fixed_scene_prompt=global_fixed_scene_prompt,
+            per_product_character_prompts=character_overrides,
+            per_product_fixed_scene_prompts=scene_overrides,
+            start_key=start_key,
+        )
+        services.batch_scheduler.tick()
+    except ValueError as error:
+        try:
+            preview = services.quick_batch.preview(product_ids)
+        except ValueError:
+            preview = None
+        retry_start_key = (
+            uuid4().hex if isinstance(error, QuickBatchStartKeyError) else start_key
+        )
+        return quick_batch_confirmation_response(
+            request,
+            preview=preview,
+            issues=quick_batch_issue_messages(error),
+            global_creative_request=global_request,
+            overrides=overrides,
+            budget_limit=budget_value or None,
+            concurrency_limit=concurrency_value or None,
+            start_key=retry_start_key,
+            status_code=422,
+        )
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
 
 
 @router.get("/batches/{batch_id}/review", response_class=HTMLResponse)
@@ -359,6 +593,8 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
     ]
     completed = 0
     failed = 0
+    waiting = 0
+    active = 0
     for item in items:
         item["product"] = services.products.get(str(item["product_id"]))
         item["run"] = None
@@ -368,6 +604,9 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
             run = services.runs.get(run_id)
             stages = services.runs.list_stages(run_id)
             item["run"] = run
+            raw_fields = json.loads(str(item["raw_fields_json"] or "{}"))
+            item["variant_index"] = raw_fields.get("variant_index", "")
+            item["variant_count"] = raw_fields.get("variant_count", "")
             item["progress"] = round(
                 sum(stage["status"] == "succeeded" for stage in stages)
                 / len(STAGES)
@@ -377,12 +616,22 @@ def batch_result_context(services: Services, batch_id: str) -> dict[str, object]
             completed += 1
         if item["generation_status"] in {"failed", "submission_unknown"}:
             failed += 1
+        elif item["run"] and item["run"]["status"] == "waiting":
+            waiting += 1
+        elif item["generation_status"] != "completed":
+            active += 1
+    recent_failures = [
+        item for item in reversed(items)
+        if item["generation_status"] in {"failed", "submission_unknown"}
+    ][:3]
     return {
         "batch": batch,
         "items": items,
         "completed_count": completed,
         "failed_count": failed,
-        "active_count": len(items) - completed - failed,
+        "active_count": active,
+        "waiting_count": waiting,
+        "recent_failures": recent_failures,
     }
 
 
@@ -412,6 +661,15 @@ def pause_batch(request: Request, batch_id: str) -> RedirectResponse:
 def resume_batch(request: Request, batch_id: str) -> RedirectResponse:
     try:
         request.app.state.services.batch_scheduler.resume(batch_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
+
+
+@router.post("/batches/{batch_id}/resume-after-failures")
+def resume_batch_after_failures(request: Request, batch_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.batch_scheduler.resume_after_failures(batch_id)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     return RedirectResponse(f"/batches/{batch_id}/results", status_code=303)
@@ -450,6 +708,10 @@ def export_batch_results(request: Request, batch_id: str) -> Response:
         "current_stage",
         "error_code",
         "error_message",
+        "variant_index",
+        "variant_count",
+        "failure_stage",
+        "failure_reason",
         "estimated_cost_cny",
         "video_url",
     )
@@ -471,6 +733,10 @@ def export_batch_results(request: Request, batch_id: str) -> Response:
                 "current_stage": run.get("current_stage", ""),
                 "error_code": run.get("error_code", ""),
                 "error_message": run.get("error_message", ""),
+                "variant_index": item.get("variant_index", ""),
+                "variant_count": item.get("variant_count", ""),
+                "failure_stage": run.get("current_stage", "") if run.get("status") in {"failed", "submission_unknown"} else "",
+                "failure_reason": run.get("error_message", "") if run.get("status") in {"failed", "submission_unknown"} else "",
                 "estimated_cost_cny": batch["estimated_cost_per_item"],
                 "video_url": run.get("video_url", ""),
             }
@@ -517,7 +783,122 @@ def rematch_batch_item(request: Request, item_id: str) -> RedirectResponse:
 def product_import_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
     return templates.TemplateResponse(
-        request, "product_import.html", {"report": None, "limits": services.settings}
+        request, "product_import.html", {"report": None, "folder_preview": None, "folder_result": None, "limits": services.settings}
+    )
+
+
+def product_import_response(
+    request: Request,
+    *,
+    folder_preview=None,
+    folder_result=None,
+    report=None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "product_import.html",
+        {
+            "report": report,
+            "folder_preview": folder_preview,
+            "folder_result": folder_result,
+            "limits": request.app.state.services.settings,
+        },
+        status_code=status_code,
+    )
+
+
+@router.post("/products/import/folder-preview", response_class=HTMLResponse)
+async def preview_product_folders(
+    request: Request,
+    product_zip: Annotated[UploadFile | None, File()] = None,
+    folder_files: Annotated[list[UploadFile] | None, File()] = None,
+) -> HTMLResponse:
+    try:
+        if product_zip is not None and product_zip.filename:
+            payload = await product_zip.read()
+        elif folder_files:
+            output = io.BytesIO()
+            with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+                for uploaded in folder_files:
+                    if uploaded.filename:
+                        archive.writestr(uploaded.filename, await uploaded.read())
+            payload = output.getvalue()
+        else:
+            raise ValueError("请选择产品文件夹或 ZIP")
+        preview = request.app.state.services.product_folder_importer.preview(payload)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return product_import_response(request, folder_preview=preview)
+
+
+@router.get("/products/import/previews/{session_id}/images/{sha256}")
+def product_import_preview_image(
+    request: Request, session_id: str, sha256: str
+) -> FileResponse:
+    try:
+        session = request.app.state.services.product_folder_importer.get_preview(session_id)
+        image = next(
+            image
+            for row in session.rows
+            for image in row["images"]
+            if image["sha256"] == sha256
+        )
+        path = request.app.state.services.store.resolve(
+            Path("catalog-import-previews") / session_id / "images" /
+            f"{sha256}{image['suffix']}"
+        )
+    except (ValueError, StopIteration) as error:
+        raise HTTPException(404, "预览图片不存在") from error
+    return FileResponse(path, media_type=str(image["mime_type"]))
+
+
+@router.post("/products/import/folder-confirm", response_class=HTMLResponse)
+async def confirm_product_folders(request: Request) -> HTMLResponse:
+    form = await request.form()
+    session_id = str(form.get("session_id", ""))
+    try:
+        preview = request.app.state.services.product_folder_importer.get_preview(session_id)
+        edits = []
+        for row in preview.rows:
+            row_id = str(row["row_id"])
+            edits.append(
+                {
+                    "row_id": row_id,
+                    "name": form.get(f"name__{row_id}", ""),
+                    "sku": form.get(f"sku__{row_id}", ""),
+                    "dimension_profile": form.get(f"dimension_profile__{row_id}", "standard"),
+                    "dimension_value_1": form.get(f"dimension_value_1__{row_id}", ""),
+                    "dimension_value_2": form.get(f"dimension_value_2__{row_id}", ""),
+                    "dimension_value_3": form.get(f"dimension_value_3__{row_id}", ""),
+                    "dimension_unit": form.get(f"dimension_unit__{row_id}", ""),
+                    "dimension_label_1": form.get(f"dimension_label_1__{row_id}", ""),
+                    "dimension_label_2": form.get(f"dimension_label_2__{row_id}", ""),
+                    "dimension_label_3": form.get(f"dimension_label_3__{row_id}", ""),
+                    "dimension_notes": form.get(f"dimension_notes__{row_id}", ""),
+                    "main_image_sha256": form.get(f"main_image_sha256__{row_id}", ""),
+                    "removed": form.get(f"removed__{row_id}") == "1",
+                }
+            )
+        result = request.app.state.services.product_folder_importer.confirm(
+            session_id, edits
+        )
+        if form.get("analyze_after_import") == "1":
+            for item in result.items:
+                if item["status"] != "created":
+                    continue
+                try:
+                    request.app.state.services.product_analysis_queue.enqueue(
+                        str(item["product_id"])
+                    )
+                    item["analysis_queue_status"] = "queued"
+                except ValueError as error:
+                    item["analysis_queue_status"] = "failed"
+                    item["message"] = f"产品已导入；AI 分析排队失败：{error}"
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return product_import_response(
+        request, folder_preview=preview, folder_result=result
     )
 
 
@@ -585,6 +966,15 @@ async def create_product(
     brand: Annotated[str, Form()] = "",
     model_number: Annotated[str, Form()] = "",
     color: Annotated[str, Form()] = "",
+    dimension_profile: Annotated[str, Form()] = "standard",
+    dimension_value_1: Annotated[str, Form()] = "",
+    dimension_value_2: Annotated[str, Form()] = "",
+    dimension_value_3: Annotated[str, Form()] = "",
+    dimension_unit: Annotated[str, Form()] = "cm",
+    dimension_label_1: Annotated[str, Form()] = "",
+    dimension_label_2: Annotated[str, Form()] = "",
+    dimension_label_3: Annotated[str, Form()] = "",
+    dimension_notes: Annotated[str, Form()] = "",
     user_notes: Annotated[str, Form()] = "",
     images: Annotated[list[UploadFile], File()] = [],
 ) -> RedirectResponse:
@@ -599,6 +989,19 @@ async def create_product(
             (payload, *decode_image(payload, services.settings.catalog_image_max_bytes))
         )
     try:
+        selection = parse_dimension_selection(
+            {
+                "dimension_profile": dimension_profile,
+                "dimension_value_1": dimension_value_1,
+                "dimension_value_2": dimension_value_2,
+                "dimension_value_3": dimension_value_3,
+                "dimension_unit": dimension_unit,
+                "dimension_label_1": dimension_label_1,
+                "dimension_label_2": dimension_label_2,
+                "dimension_label_3": dimension_label_3,
+                "dimension_notes": dimension_notes,
+            }
+        )
         product_id = services.products.create(
             name.strip(),
             user_notes,
@@ -608,6 +1011,7 @@ async def create_product(
             model_number=model_number.strip(),
             color=color.strip(),
         )
+        services.products.set_dimension_selection(product_id, selection)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     for index, (payload, mime, width, height, suffix) in enumerate(decoded):
@@ -626,6 +1030,77 @@ async def create_product(
     return RedirectResponse("/products", status_code=303)
 
 
+@router.post("/products/{product_id}/dimensions")
+def update_product_dimensions(
+    request: Request,
+    product_id: str,
+    length: Annotated[float, Form()],
+    width: Annotated[float, Form()],
+    height: Annotated[float, Form()],
+    unit: Annotated[str, Form()],
+) -> RedirectResponse:
+    try:
+        dimensions = ProductDimensions(length=length, width=width, height=height, unit=unit)
+        request.app.state.services.products.set_dimensions(product_id, dimensions)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return RedirectResponse(f"/products?workspace=1#product-{product_id}", status_code=303)
+
+
+@router.post("/products/{product_id}/images/replace")
+async def replace_product_images(
+    request: Request,
+    product_id: str,
+    images: Annotated[list[UploadFile], File()] = [],
+) -> RedirectResponse:
+    if not images:
+        raise HTTPException(422, "至少上传一张产品图片")
+    services: Services = request.app.state.services
+    prepared = []
+    try:
+        for upload in images:
+            payload = await upload.read()
+            mime, width, height, suffix = decode_image(
+                payload, services.settings.catalog_image_max_bytes
+            )
+            relative = Path("products") / product_id / f"{uuid4()}{suffix}"
+            stored = services.store.atomic_write(relative, payload)
+            prepared.append((relative, mime, width, height, stored))
+        obsolete = services.products.replace_images(product_id, prepared)
+    except ValueError as error:
+        for relative, *_ in prepared:
+            services.store.resolve(relative).unlink(missing_ok=True)
+        raise HTTPException(422, str(error)) from error
+    for relative in obsolete:
+        services.store.resolve(relative).unlink(missing_ok=True)
+    return RedirectResponse(f"/products?workspace=1#product-{product_id}", status_code=303)
+
+
+@router.post("/products/{product_id}/remove")
+def remove_product(request: Request, product_id: str) -> RedirectResponse:
+    services: Services = request.app.state.services
+    try:
+        result = services.products.remove(product_id)
+    except ValueError as error:
+        raise HTTPException(404, "产品不存在") from error
+    for relative in result.obsolete_paths:
+        services.store.resolve(relative).unlink(missing_ok=True)
+    try:
+        services.product_index.delete(product_id)
+    except (OSError, ValueError, TransientProviderError, UnexpectedResponse, ResponseHandlingException):
+        pass
+    return RedirectResponse(f"/products?workspace=1&result={result.mode}", status_code=303)
+
+
+@router.post("/products/{product_id}/restore")
+def restore_product(request: Request, product_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.products.restore(product_id)
+    except ValueError as error:
+        raise HTTPException(404, "归档产品不存在") from error
+    return RedirectResponse("/products?workspace=1&archived=1", status_code=303)
+
+
 @router.post("/products/{product_id}/analyze")
 def analyze_product(request: Request, product_id: str) -> RedirectResponse:
     services: Services = request.app.state.services
@@ -636,22 +1111,22 @@ def analyze_product(request: Request, product_id: str) -> RedirectResponse:
     try:
         services.product_service.analyze(product_id, services.products.image_paths(product_id))
     except ValueError as error:
-        raise HTTPException(404, "产品不存在") from error
+        raise HTTPException(422, str(error)) from error
     return RedirectResponse("/products", status_code=303)
 
 
 @router.post("/products/{product_id}/confirm")
-def confirm_product(
+async def confirm_product(
     request: Request,
     product_id: str,
-    analysis_json: Annotated[str, Form()],
 ) -> RedirectResponse:
+    services: Services = request.app.state.services
     try:
-        analysis = ProductAnalysis.model_validate_json(analysis_json)
-        services: Services = request.app.state.services
-        services.products.confirm(product_id, analysis)
+        form = await request.form()
+        review = parse_product_review(form)
+        services.products.review_and_confirm(product_id, review)
     except ValueError as error:
-        raise HTTPException(422, "产品分析 JSON 无效") from error
+        raise HTTPException(422, str(error)) from error
     try:
         services.product_index.upsert(product_id)
     except (
@@ -674,6 +1149,9 @@ def new_run_page(request: Request, product_id: str | None = None) -> HTMLRespons
         {
             "products": services.products.list_confirmed(),
             "selected_product_id": product_id,
+            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
+            "character_presets": services.prompt_presets.list_active("character"),
+            "scene_presets": services.prompt_presets.list_active("scene"),
             **cost_context(services.settings),
         },
     )
@@ -684,6 +1162,8 @@ def create_run(
     request: Request,
     product_id: Annotated[str, Form()],
     creative_request: Annotated[str, Form()] = "",
+    character_prompt: Annotated[str, Form()] = "",
+    fixed_scene_prompt: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
@@ -691,8 +1171,27 @@ def create_run(
         snapshot = services.products.snapshot(product_id)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    run_id = services.runs.create(product_id, snapshot, creative_request)
+    run_id = services.runs.create(
+        product_id,
+        snapshot,
+        creative_request,
+        character_prompt=character_prompt,
+        fixed_scene_prompt=fixed_scene_prompt,
+    )
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/prompt-presets/{preset_id}/delete")
+def delete_prompt_preset(
+    request: Request,
+    preset_id: str,
+    return_to: Annotated[str, Form()] = "/runs/new",
+) -> RedirectResponse:
+    if return_to not in {"/runs/new", "/batches/quick/confirm"}:
+        raise HTTPException(422, "返回地址无效")
+    services: Services = request.app.state.services
+    services.prompt_presets.delete(preset_id)
+    return RedirectResponse(return_to, status_code=303)
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -700,6 +1199,7 @@ def runs_page(request: Request) -> HTMLResponse:
     services: Services = request.app.state.services
     runs = services.runs.list_recent()
     for run in runs:
+        run["created_at_display"] = format_beijing_time(run["created_at"])
         stages = services.runs.list_stages(str(run["id"]))
         succeeded = sum(stage["status"] == "succeeded" for stage in stages)
         run["progress"] = round(succeeded / len(STAGES) * 100)
@@ -721,6 +1221,7 @@ def run_page(request: Request, run_id: str) -> HTMLResponse:
         run = services.runs.get(run_id)
     except ValueError as error:
         raise HTTPException(404, "任务不存在") from error
+    run["created_at_display"] = format_beijing_time(run["created_at"])
     stages = services.runs.list_stages(run_id)
     succeeded = sum(stage["status"] == "succeeded" for stage in stages)
     progress = round(succeeded / len(STAGES) * 100)
@@ -760,12 +1261,58 @@ def run_video(request: Request, run_id: str) -> FileResponse:
     )
 
 
+@router.get("/runs/{run_id}/video/download")
+def download_run_video(request: Request, run_id: str) -> FileResponse:
+    services: Services = request.app.state.services
+    row = services.artifacts.latest(run_id, "final.mp4")
+    if row is None:
+        raise HTTPException(404, "视频尚未生成")
+    path = services.store.resolve(Path(str(row["relative_path"])))
+    if not path.is_file():
+        raise HTTPException(404, "成片文件不存在")
+    services.runs.clear_edit_later(run_id)
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=f"{run_id}.mp4",
+    )
+
+
+@router.post("/runs/{run_id}/edit-later")
+def mark_run_edit_later(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.mark_edit_later(run_id)
+    except ValueError as error:
+        if str(error) == "run not found":
+            raise HTTPException(404, "任务不存在") from error
+        raise HTTPException(409, "只能标记已生成成片的任务") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/edit-later/clear")
+def clear_run_edit_later(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.clear_edit_later(run_id)
+    except ValueError as error:
+        raise HTTPException(404, "任务不存在") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
 @router.post("/runs/{run_id}/retry")
 def retry_run(request: Request, run_id: str) -> RedirectResponse:
     try:
         request.app.state.services.runs.manual_retry(run_id)
     except ValueError as error:
         raise HTTPException(409, "该任务不能安全重试") from error
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(request: Request, run_id: str) -> RedirectResponse:
+    try:
+        request.app.state.services.runs.cancel(run_id)
+    except ValueError as error:
+        raise HTTPException(409, "该任务不能停止") from error
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 

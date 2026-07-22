@@ -16,6 +16,8 @@ class NormalizedBrief(BaseModel):
     color: str = ""
     specifications: dict[str, str] = Field(default_factory=dict)
     creative_request: str = ""
+    character_prompt: str = ""
+    fixed_scene_prompt: str = ""
 
 
 class BatchParseIssue(BaseModel):

@@ -35,12 +35,14 @@ class Worker:
         store,
         lease_seconds: int = 1200,
         batch_scheduler=None,
+        analysis_queue=None,
     ) -> None:
         self.runs = runs
         self.handlers = handlers
         self.store = store
         self.lease_seconds = lease_seconds
         self.batch_scheduler = batch_scheduler
+        self.analysis_queue = analysis_queue
         self.owner = f"{socket.gethostname()}-{uuid.uuid4()}"
 
     def run_once(self) -> bool:
@@ -49,7 +51,7 @@ class Worker:
             self.batch_scheduler.tick()
         claimed = self.runs.claim_next(self.owner, self.lease_seconds)
         if claimed is None:
-            return False
+            return bool(self.analysis_queue and self.analysis_queue.run_one())
         try:
             self.handlers[claimed["stage_name"]](claimed["run_id"])
             self.runs.complete_stage(claimed["run_id"], claimed["stage_name"])
@@ -103,15 +105,6 @@ class StageHandlers:
 
     def _assert_budget(self) -> None:
         self.settings.assert_budget_profile()
-
-    @staticmethod
-    def _select_paths(paths: list[Path], limit: int) -> list[Path]:
-        if len(paths) <= limit:
-            return paths
-        if limit == 1:
-            return [paths[0]]
-        indexes = [round(index * (len(paths) - 1) / (limit - 1)) for index in range(limit)]
-        return [paths[index] for index in indexes]
 
     def _path(self, run_id: str, artifact_type: str) -> Path | None:
         row = self.artifacts.latest(run_id, artifact_type)
@@ -168,6 +161,14 @@ class StageHandlers:
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
         run = self.runs.get(run_id)
+        prompt_controls = [
+            (
+                f"人物偏好：{run['character_prompt']}"
+                if run["character_prompt"]
+                else "人物偏好：留空，由系统自动设计最终人物"
+            ),
+            f"固定场景：{run['fixed_scene_prompt']}" if run["fixed_scene_prompt"] else "固定场景：系统自动设计",
+        ]
         plan = self.openai.structured(
             CreativePlan,
             CREATIVE_PLAN_INSTRUCTIONS,
@@ -176,11 +177,15 @@ class StageHandlers:
                     f"产品词：{snapshot['name']}",
                     "已确认产品事实："
                     + json.dumps(snapshot["analysis"], ensure_ascii=False, separators=(",", ":")),
+                    f"产品尺寸（权威事实）：{snapshot.get('dimension_summary') or json.dumps(snapshot['dimensions'], ensure_ascii=False, separators=(',', ':'))}",
                     f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
+                    *prompt_controls,
                 ]
             ),
             images,
         )
+        if not plan.protagonist.strip():
+            raise RuntimeError("creative plan protagonist missing")
         self._write(
             run_id,
             "generate_creative_plan",
@@ -199,11 +204,16 @@ class StageHandlers:
         plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
+        run = self.runs.get(run_id)
         self._write(
             run_id,
             "compile_board_prompt",
             "board-prompt.txt",
-            compile_board_prompt(plan, product).encode(),
+            compile_board_prompt(
+                plan,
+                product,
+                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
+            ).encode(),
             "text/plain",
         )
 
@@ -228,10 +238,30 @@ class StageHandlers:
         plan = self._path(run_id, "creative-plan.json")
         if board is None or plan is None:
             raise RuntimeError("storyboard inputs missing")
+        creative_plan = CreativePlan.model_validate_json(plan.read_text(encoding="utf-8"))
+        final_character = creative_plan.protagonist.strip()
+        if not final_character:
+            raise RuntimeError("creative plan protagonist missing")
+        snapshot_path = self._path(run_id, "input-snapshot.json")
+        if snapshot_path is None:
+            raise RuntimeError("storyboard input snapshot missing")
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        dimensions_text = "产品尺寸（权威事实）：" + str(
+            snapshot.get("dimension_summary")
+            or json.dumps(snapshot["dimensions"], ensure_ascii=False)
+        )
+        run = self.runs.get(run_id)
         storyboard = self.openai.structured(
             Storyboard,
             STORYBOARD_INSTRUCTIONS,
-            plan.read_text(encoding="utf-8"),
+            "\n".join(
+                [
+                    creative_plan.model_dump_json(indent=2),
+                    dimensions_text,
+                    f"最终人物设定：{final_character}",
+                    f"固定场景：{run['fixed_scene_prompt'] or '系统自动设计'}",
+                ]
+            ),
             [board],
         )
         self._write(
@@ -247,17 +277,26 @@ class StageHandlers:
             return
         storyboard_path = self._path(run_id, "storyboard.json")
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if storyboard_path is None or snapshot_path is None:
+        plan_path = self._path(run_id, "creative-plan.json")
+        if storyboard_path is None or snapshot_path is None or plan_path is None:
             raise RuntimeError("Seedance prompt inputs missing")
         storyboard = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
+        plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
-        request = str(self.runs.get(run_id)["creative_request"])
+        run = self.runs.get(run_id)
+        request = str(run["creative_request"])
         self._write(
             run_id,
             "compile_seedance_prompt",
             "seedance-prompt.txt",
-            compile_seedance_prompt(storyboard, product, request).encode(),
+            compile_seedance_prompt(
+                storyboard,
+                product,
+                request,
+                protagonist=plan.protagonist,
+                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
+            ).encode(),
             "text/plain",
         )
 
@@ -274,33 +313,40 @@ class StageHandlers:
             self.runs.set_external_task(run_id, existing)
             return
         prompt = self._path(run_id, "seedance-prompt.txt")
+        if prompt is None:
+            raise RuntimeError("Seedance inputs missing")
+        request = self._seedance_request(run_id, prompt.read_text(encoding="utf-8"))
+        task_id = self._create_seedance_task(run_id, request)
+        self.runs.set_external_task(run_id, task_id)
+
+    def _seedance_request(self, run_id: str, prompt_text: str) -> dict[str, object]:
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        if prompt is None or snapshot_path is None:
+        if snapshot_path is None:
             raise RuntimeError("Seedance inputs missing")
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
-        product_images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
-        product_images = self._select_paths(
-            product_images,
-            max(0, self.settings.seedance_reference_image_limit - 1),
-        )
+        if not snapshot["images"]:
+            raise RuntimeError("Seedance product image missing")
+        product_image = self.store.resolve(Path(snapshot["images"][0]["path"]))
         content: list[dict[str, object]] = [
-            {"type": "text", "text": prompt.read_text(encoding="utf-8")}
-        ]
-        content.extend(
+            {
+                "type": "text",
+                "text": prompt_text,
+            },
             {
                 "type": "image_url",
-                "image_url": {"url": self._data_url(path)},
+                "image_url": {"url": self._data_url(product_image)},
                 "role": "reference_image",
-            }
-            for path in product_images
-        )
-        request = {
+            },
+        ]
+        return {
             "content": content,
             "duration": self.settings.seedance_duration_seconds,
             "ratio": "9:16",
             "resolution": self.settings.seedance_resolution,
             "generate_audio": True,
         }
+
+    def _create_seedance_task(self, run_id: str, request: dict[str, object]) -> str:
         canonical = json.dumps(request, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
         attempt_id = self.attempts.begin(run_id, fingerprint)
@@ -331,7 +377,7 @@ class StageHandlers:
             )
             raise
         self.attempts.attach_external_task(attempt_id, task_id)
-        self.runs.set_external_task(run_id, task_id)
+        return task_id
 
     def poll_seedance(self, run_id: str) -> None:
         if self._path(run_id, "seedance-response.json"):

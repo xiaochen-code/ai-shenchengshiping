@@ -2,10 +2,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from video_director.catalog import ProductDimensions
+
 
 class ProductAnalysis(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    dimensions: ProductDimensions
+    scale_constraints: list[str] = Field(min_length=1)
     category: str = Field(min_length=1)
     use_cases: list[str] = Field(min_length=1)
     shape_and_structure: list[str] = Field(min_length=1)
@@ -52,6 +56,7 @@ class CreativePlan(BaseModel):
             raise ValueError("shot outline numbers must be 1 through 8")
         return self
 
+
 class Shot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,7 +85,6 @@ class StoryboardDraft(BaseModel):
 
 
 class Storyboard(StoryboardDraft):
-
     @model_validator(mode="after")
     def validate_story(self) -> "Storyboard":
         ordered = sorted(self.shots, key=lambda shot: shot.number)
@@ -94,7 +98,7 @@ class Storyboard(StoryboardDraft):
             first.end_seconds != second.start_seconds for first, second in zip(ordered, ordered[1:])
         ):
             raise ValueError("shots must be contiguous")
-        product_shots = [shot.number for shot in ordered if "@参考产品图" in shot.asset_aliases]
+        product_shots = [shot.number for shot in ordered if "@产品图" in shot.asset_aliases]
         if not product_shots or min(product_shots) != 3:
             raise ValueError("product must first appear in shot 3")
         return self
@@ -111,11 +115,18 @@ def normalize_storyboard(draft: StoryboardDraft) -> Storyboard:
     for index, (shot, duration) in enumerate(zip(ordered, durations), 1):
         start = cursor
         end = 15.0 if index == len(ordered) else round(start + duration * duration_scale, 3)
-        aliases = [alias for alias in shot.asset_aliases if alias != "@参考产品图"]
-        if index >= 3 and "@参考产品图" in shot.asset_aliases:
-            aliases.append("@参考产品图")
-        if index == 3 and "@参考产品图" not in aliases:
-            aliases.append("@参考产品图")
+        has_product = any(
+            alias in {"@产品图", "@参考产品图"} for alias in shot.asset_aliases
+        )
+        aliases = [
+            alias
+            for alias in shot.asset_aliases
+            if alias not in {"@产品图", "@参考产品图"}
+        ]
+        if index >= 3 and has_product:
+            aliases.append("@产品图")
+        if index == 3 and "@产品图" not in aliases:
+            aliases.append("@产品图")
         normalized.append(
             Shot(
                 **(
