@@ -25,6 +25,10 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     assert "镜头1和镜头2" in storyboard_call[1]
     assert len(local_system.openai.board_image_paths) == 1
     assert '"allowed_selling_points":["easy to carry"]' in creative_call[2]
+    assert '"dimensions"' not in creative_call[2]
+    assert '"scale_constraints"' not in creative_call[2]
+    assert "产品尺寸（权威事实）" not in creative_call[2]
+    assert "产品尺寸（权威事实）" not in storyboard_call[2]
 
     storyboard_row = local_system.artifacts.latest(run_id, "storyboard.json")
     storyboard_path = local_system.services.store.resolve(Path(storyboard_row["relative_path"]))
@@ -110,7 +114,7 @@ def test_sensitive_output_fails_without_resubmitting(local_system) -> None:
     assert local_system.seedance_create_calls == 1
 
 
-def test_character_preference_stays_soft_without_safety_rewrite(
+def test_legacy_prompt_chain_does_not_propagate_runtime_preferences(
     local_system,
 ) -> None:
     product_id = local_system.create_confirmed_product()
@@ -129,18 +133,18 @@ def test_character_preference_stays_soft_without_safety_rewrite(
     storyboard_text = local_system.openai.structured_calls[1][2]
     creative_instructions = local_system.openai.structured_calls[0][1]
     storyboard_instructions = local_system.openai.structured_calls[1][1]
-    assert f"人物偏好：{raw_character}" in creative_text
+    assert f"人物偏好：{raw_character}" not in creative_text
     assert "可为真人成片兼容性、安全性和一致性进行调整" not in creative_text
     assert "明确的成年真人描述" not in local_system.openai.structured_calls[0][1]
-    assert "保留人物类型、服装、头巾等核心可见特征" in creative_instructions
-    assert "禁止眼睛、五官或正脸大特写" in storyboard_instructions
-    assert "允许自然说话和微笑" in storyboard_instructions
+    assert "保留人物类型、服装、头巾等核心可见特征" not in creative_instructions
+    assert "禁止眼睛、五官或正脸大特写" not in storyboard_instructions
+    assert "允许自然说话和微笑" not in storyboard_instructions
     assert "用户硬约束" not in creative_text
     assert "不得改写" not in creative_text
-    assert "固定场景：明亮客厅" in creative_text
+    assert "固定场景：明亮客厅" not in creative_text
     assert raw_character not in storyboard_text
     assert "young Malaysian commuter" in storyboard_text
-    assert "固定场景：明亮客厅" in storyboard_text
+    assert "固定场景：明亮客厅" not in storyboard_text
     assert local_system.runs.get(run_id)["character_prompt"] == raw_character
     board_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
@@ -153,9 +157,9 @@ def test_character_preference_stays_soft_without_safety_rewrite(
     assert raw_character not in board_text
     assert raw_character not in seedance_text
     assert "【主角设定】young Malaysian commuter" in board_text
-    assert "人物设定：young Malaysian commuter" in seedance_text
-    assert "真人中景、侧面、肩后、半身裁切和手部操作" in seedance_text
-    assert "禁止眼睛、五官或正脸大特写" in seedance_text
-    assert "【固定场景】明亮客厅" in board_text
-    assert "固定场景：明亮客厅" in seedance_text
+    assert "人物设定：young Malaysian commuter" not in seedance_text
+    assert "真人中景、侧面、肩后、半身裁切和手部操作" not in seedance_text
+    assert "禁止眼睛、五官或正脸大特写" not in seedance_text
+    assert "【固定场景】明亮客厅" not in board_text
+    assert "固定场景：明亮客厅" not in seedance_text
     assert local_system.seedance_create_calls == 1

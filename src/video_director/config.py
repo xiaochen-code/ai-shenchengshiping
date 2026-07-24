@@ -4,6 +4,20 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+SEEDANCE_PROFILES = {
+    "doubao-seedance-2-0-260128": {
+        "label": "Seedance 2.0",
+        "rate_cny_per_million_tokens": 46,
+        "max_run_cost_cny": 8.0,
+    },
+    "doubao-seedance-2-0-mini-260615": {
+        "label": "Seedance 2.0 Mini",
+        "rate_cny_per_million_tokens": 23,
+        "max_run_cost_cny": 5.0,
+    },
+}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -27,12 +41,12 @@ class Settings(BaseSettings):
     openai_image_model: str = "gpt-image-2"
     openai_image_quality: str = "low"
     openai_board_use_reference_images: bool = True
-    seedance_model: str = "doubao-seedance-2-0-mini-260615"
+    seedance_model: str = "doubao-seedance-2-0-260128"
     seedance_resolution: str = "480p"
     seedance_duration_seconds: int = Field(default=15, ge=4, le=15)
     seedance_reference_image_limit: int = Field(default=2, ge=2, le=9)
     final_duration_seconds: int = 15
-    max_run_cost_cny: float = Field(default=5.0, gt=0)
+    max_run_cost_cny: float = Field(default=8.0, gt=0)
     openai_cost_allowance_cny: float = Field(default=0.36, ge=0)
     worker_lease_seconds: int = Field(default=1200, ge=180)
     catalog_document_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
@@ -66,8 +80,14 @@ class Settings(BaseSettings):
     def estimated_seedance_cost_cny(self) -> float:
         """Estimate Seedance from the recent 151,078-token successful-run average."""
 
+        profile = SEEDANCE_PROFILES.get(self.seedance_model)
+        if profile is None:
+            raise ValueError(f"不支持的 Seedance 模型：{self.seedance_model}")
         return round(
-            151_078 * (self.seedance_duration_seconds / 15) * 23 / 1_000_000,
+            151_078
+            * (self.seedance_duration_seconds / 15)
+            * float(profile["rate_cny_per_million_tokens"])
+            / 1_000_000,
             2,
         )
 
@@ -114,7 +134,10 @@ class Settings(BaseSettings):
             {
                 "key": "seedance_video",
                 "label": "15 秒视频",
-                "provider": "Seedance 2.0 Mini 480P",
+                "provider": (
+                    f"{SEEDANCE_PROFILES[self.seedance_model]['label']} "
+                    f"{self.seedance_resolution.upper()}"
+                ),
                 "cost_cny": self.estimated_seedance_cost_cny,
                 "note": "完整动态生成，含音频",
             },
@@ -141,17 +164,18 @@ class Settings(BaseSettings):
 
     @property
     def estimated_run_cost_cny(self) -> float:
-        """Recent-average estimate for the locked low-cost profile.
+        """Recent-average estimate for the selected supported profile.
 
-        Seedance Mini 480P is estimated from the 151,078-token average observed
-        across recent successful 15-second runs at the public no-video-input
-        rate of CNY 23 / 1M tokens. OpenAI uses the recent per-run billing average.
+        Seedance 480P is estimated from the 151,078-token average observed across
+        recent successful 15-second runs and the selected model's public
+        no-video-input rate. OpenAI uses the recent per-run billing average.
         """
         return round(self.estimated_seedance_cost_cny + self.openai_cost_allowance_cny, 2)
 
     def assert_budget_profile(self) -> None:
+        seedance_profile = SEEDANCE_PROFILES.get(self.seedance_model)
         supported = (
-            self.seedance_model == "doubao-seedance-2-0-mini-260615"
+            seedance_profile is not None
             and self.seedance_resolution == "480p"
             and self.seedance_duration_seconds == 15
             and self.openai_reasoning_model == "gpt-5.6-luna"
@@ -164,10 +188,11 @@ class Settings(BaseSettings):
             and self.openai_board_use_reference_images
             and self.seedance_reference_image_limit == 2
             and self.openai_cost_allowance_cny >= 0.36
-            and self.max_run_cost_cny <= 5.0
+            and self.max_run_cost_cny
+            <= float(seedance_profile["max_run_cost_cny"])
         )
         if not supported:
-            raise ValueError("当前模型或清晰度配置不满足 5 元预算策略")
+            raise ValueError("当前模型或清晰度配置不满足支持的预算策略")
         if self.estimated_run_cost_cny > self.max_run_cost_cny:
             raise ValueError("预估费用超过任务预算上限")
 

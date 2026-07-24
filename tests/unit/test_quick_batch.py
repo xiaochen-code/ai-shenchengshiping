@@ -298,5 +298,5 @@ def test_preview_rejects_unsupported_budget_profile(
         update={"openai_reasoning_effort": "high"}
     )
 
-    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
+    with pytest.raises(ValueError, match="不满足支持的预算策略"):
         quick_service.preview([confirmed_products[0]])

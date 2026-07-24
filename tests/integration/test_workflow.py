@@ -25,6 +25,35 @@ def test_only_one_worker_claims_a_stage(tmp_path: Path) -> None:
     assert second is None
 
 
+def test_separate_single_runs_can_be_claimed_without_waiting(tmp_path: Path) -> None:
+    runs = make_repo(tmp_path)
+    first_run = runs.create("p1", {"name": "First", "analysis": {}}, "")
+    second_run = runs.create("p1", {"name": "Second", "analysis": {}}, "")
+
+    first = runs.claim_next("worker-a", 60)
+    second = runs.claim_next("worker-b", 60)
+
+    assert first["run_id"] == first_run
+    assert second["run_id"] == second_run
+
+
+def test_later_run_progresses_while_oldest_run_is_deferred(tmp_path: Path) -> None:
+    runs = make_repo(tmp_path)
+    first_run = runs.create("p1", {"name": "First", "analysis": {}}, "")
+    second_run = runs.create("p1", {"name": "Second", "analysis": {}}, "")
+
+    first_stage = runs.claim_next("worker-a", 60)
+    assert first_stage["run_id"] == first_run
+    runs.complete_stage(first_run, str(first_stage["stage_name"]))
+    deferred_stage = runs.claim_next("worker-a", 60)
+    assert deferred_stage["run_id"] == first_run
+    runs.defer_stage(str(deferred_stage["id"]), 3600)
+
+    next_stage = runs.claim_next("worker-b", 60)
+    assert next_stage["run_id"] == second_run
+    assert runs.get(second_run)["status"] == "running"
+
+
 def test_submission_unknown_is_terminal_for_automatic_retry(tmp_path: Path) -> None:
     runs = make_repo(tmp_path)
     run_id = runs.create("p1", {"name": "P", "analysis": {}}, "")

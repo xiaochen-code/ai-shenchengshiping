@@ -42,37 +42,43 @@ def test_public_config_never_contains_secrets(tmp_path: Path) -> None:
     assert "ark-secret" not in rendered
 
 
-def test_default_profile_uses_recent_average_and_stays_below_five_yuan(
+def test_default_profile_uses_seedance_2_and_stays_below_eight_yuan(
     tmp_path: Path,
 ) -> None:
-    low_cost = settings(tmp_path)
-    low_cost.assert_budget_profile()
-    assert low_cost.openai_board_use_reference_images is True
-    assert low_cost.max_run_cost_cny == 5.0
-    assert low_cost.openai_cost_allowance_cny == 0.36
-    assert low_cost.estimated_seedance_cost_cny == 3.47
-    assert low_cost.estimated_run_cost_cny == 3.83
-    breakdown = {item["key"]: item["cost_cny"] for item in low_cost.cost_breakdown_cny}
-    assert sum(breakdown.values()) == pytest.approx(3.83)
+    standard = settings(tmp_path)
+    standard.assert_budget_profile()
+    assert standard.openai_board_use_reference_images is True
+    assert standard.max_run_cost_cny == 8.0
+    assert standard.openai_cost_allowance_cny == 0.36
+    assert standard.estimated_seedance_cost_cny == 6.95
+    assert standard.estimated_run_cost_cny == 7.31
+    breakdown = {item["key"]: item["cost_cny"] for item in standard.cost_breakdown_cny}
+    assert sum(breakdown.values()) == pytest.approx(7.31)
     assert breakdown == {
         "product_analysis": 0.08,
         "creative_plan": 0.07,
         "visual_board": 0.08,
         "storyboard": 0.13,
-        "seedance_video": 3.47,
+        "seedance_video": 6.95,
         "local_processing": 0.0,
     }
-    assert low_cost.stage_costs_cny["submit_seedance"] == 3.47
+    assert standard.stage_costs_cny["submit_seedance"] == 6.95
 
-    expensive = Settings(
+    mini = Settings(
         data_dir=tmp_path / "other-data",
         openai_api_key=SecretStr("openai-secret"),
         ark_api_key=SecretStr("ark-secret"),
-        seedance_model="doubao-seedance-2-0-260128",
+        seedance_model="doubao-seedance-2-0-mini-260615",
+        max_run_cost_cny=5.0,
         _env_file=None,
     )
-    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
-        expensive.assert_budget_profile()
+    mini.assert_budget_profile()
+    assert mini.estimated_seedance_cost_cny == 3.47
+    assert mini.estimated_run_cost_cny == 3.83
+
+    unsupported = standard.model_copy(update={"seedance_model": "seedance-unknown"})
+    with pytest.raises(ValueError, match="不满足支持的预算策略"):
+        unsupported.assert_budget_profile()
 
 
 def test_storage_hashes_and_blocks_path_escape(tmp_path: Path) -> None:
@@ -168,7 +174,7 @@ def test_remove_unused_product_deletes_it(tmp_path: Path) -> None:
         products.get(product_id)
 
 
-def test_remove_referenced_product_archives_and_restore_recovers(tmp_path: Path) -> None:
+def test_remove_referenced_product_deletes_product_and_run(tmp_path: Path) -> None:
     db = Database(tmp_path / "app.db")
     db.migrate()
     products = ProductRepository(db, tmp_path)
@@ -176,14 +182,14 @@ def test_remove_referenced_product_archives_and_restore_recovers(tmp_path: Path)
     products.set_dimensions(product_id, ProductDimensions(length=25, width=8, height=10, unit="cm"))
     products.save_analysis(product_id, analysis())
     products.confirm(product_id)
-    RunRepository(db).create(product_id, products.snapshot(product_id), "")
+    runs = RunRepository(db)
+    run_id = runs.create(product_id, products.snapshot(product_id), "")
 
-    assert products.remove(product_id).mode == "archived"
+    assert products.remove(product_id).mode == "deleted"
     assert product_id not in {row["id"] for row in products.list_all()}
-    assert product_id in {row["id"] for row in products.list_archived()}
-
-    products.restore(product_id)
-    assert product_id in {row["id"] for row in products.list_all()}
+    assert product_id not in {row["id"] for row in products.list_archived()}
+    with pytest.raises(ValueError, match="run not found"):
+        runs.get(run_id)
 
 
 def test_cancel_marks_run_and_unfinished_stages_cancelled(tmp_path: Path) -> None:

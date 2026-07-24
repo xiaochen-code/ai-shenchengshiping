@@ -5,8 +5,11 @@ from video_director.catalog import ProductDimensions
 from video_director.dimension_profiles import selection_from_stored
 from video_director.models import ProductAnalysis
 
-PRODUCT_RULES = """只分析图片中可见事实和用户明确提供的资料。
-所有供用户审核的内容默认使用简体中文；品牌、型号和图片中可见文字保留原文。
+PRODUCT_RULES = """只分析图片中可见事实和用户明确提供的资料，所有供用户审核的说明默认使用简体中文。
+JSON 字段结构保持 Schema 不变。category、use_cases、shape_and_structure、
+colors_and_materials、identifying_parts、allowed_selling_points、forbidden_claims 和
+appearance_lock 的所有说明必须使用简体中文，不得输出英文说明句。
+品牌、型号和图片中可见文字保留原文，尺寸单位也保留原值。
 不得编造容量、认证、防漏、保温、医疗效果、材质或功能。
 allowed_selling_points 只能包含图片、用户事实或已确认资料可支持的卖点；
 不确定或不可支持的内容写入 forbidden_claims。

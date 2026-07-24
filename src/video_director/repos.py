@@ -32,6 +32,7 @@ STAGES = (
 class ProductRemoval:
     mode: Literal["deleted", "archived"]
     obsolete_paths: tuple[Path, ...] = ()
+    obsolete_directories: tuple[Path, ...] = ()
 
 
 def now() -> str:
@@ -173,7 +174,11 @@ class ProductRepository:
         connection.execute("UPDATE products SET index_status='pending' WHERE id=?", (product_id,))
 
     def upsert_catalog_product(
-        self, row: CatalogRow, *, update_existing: bool = True
+        self,
+        row: CatalogRow,
+        *,
+        update_existing: bool = True,
+        replace_aliases: bool = True,
     ) -> tuple[str, bool]:
         key = normalize_identifier(row.sku)
         timestamp = now()
@@ -258,7 +263,8 @@ class ProductRepository:
                     ),
                 )
                 created = False
-            self._replace_aliases(connection, product_id, row.aliases)
+            if replace_aliases:
+                self._replace_aliases(connection, product_id, row.aliases)
             if row.dimensions is not None:
                 connection.execute(
                     """UPDATE products SET dimension_length=?,dimension_width=?,
@@ -447,24 +453,93 @@ class ProductRepository:
             ).fetchone()
             if product is None:
                 raise ValueError("product not found")
-            referenced = any(
-                connection.execute(query, (product_id,)).fetchone() is not None
-                for query in (
-                    "SELECT 1 FROM runs WHERE product_id=? LIMIT 1",
-                    "SELECT 1 FROM batch_items WHERE product_id=? LIMIT 1",
-                )
-            )
-            if referenced:
-                connection.execute(
-                    "UPDATE products SET archived_at=COALESCE(archived_at,?),index_status='pending' WHERE id=?",
-                    (now(), product_id),
-                )
-                return ProductRemoval("archived")
-            paths = tuple(
+            image_paths = tuple(
                 Path(str(row["relative_path"]))
                 for row in connection.execute(
                     "SELECT relative_path FROM product_images WHERE product_id=?", (product_id,)
                 ).fetchall()
+            )
+            run_ids = tuple(
+                str(row["id"])
+                for row in connection.execute(
+                    "SELECT id FROM runs WHERE product_id=?", (product_id,)
+                ).fetchall()
+            )
+            artifact_paths: tuple[Path, ...] = ()
+            batch_ids = {
+                str(row["batch_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT batch_id FROM batch_items WHERE product_id=?",
+                    (product_id,),
+                ).fetchall()
+            }
+            if run_ids:
+                placeholders = ",".join("?" for _ in run_ids)
+                artifact_paths = tuple(
+                    Path(str(row["relative_path"]))
+                    for row in connection.execute(
+                        f"SELECT relative_path FROM artifacts WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).fetchall()
+                )
+                batch_ids.update(
+                    str(row["batch_id"])
+                    for row in connection.execute(
+                        f"SELECT DISTINCT batch_id FROM batch_items WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).fetchall()
+                )
+                connection.execute(
+                    f"DELETE FROM batch_items WHERE run_id IN ({placeholders})", run_ids
+                )
+                connection.execute(
+                    f"DELETE FROM api_attempts WHERE run_id IN ({placeholders})", run_ids
+                )
+                connection.execute(
+                    f"DELETE FROM artifacts WHERE run_id IN ({placeholders})", run_ids
+                )
+                connection.execute(
+                    f"DELETE FROM stages WHERE run_id IN ({placeholders})", run_ids
+                )
+                connection.execute(f"DELETE FROM runs WHERE id IN ({placeholders})", run_ids)
+            connection.execute("DELETE FROM batch_items WHERE product_id=?", (product_id,))
+            for batch_id in batch_ids:
+                remaining = connection.execute(
+                    "SELECT COUNT(*) AS total FROM batch_items WHERE batch_id=?", (batch_id,)
+                ).fetchone()
+                if int(remaining["total"] or 0) == 0:
+                    connection.execute("DELETE FROM batches WHERE id=?", (batch_id,))
+                    continue
+                counts = connection.execute(
+                    """SELECT COUNT(*) AS total,
+                       SUM(match_status='matched_auto') AS automatic,
+                       SUM(match_status IN ('review_required','ready')) AS review_count,
+                       SUM(match_status='unmatched') AS unmatched,
+                       SUM(match_status='invalid') AS invalid
+                       FROM batch_items WHERE batch_id=?""",
+                    (batch_id,),
+                ).fetchone()
+                review_count = int(counts["review_count"] or 0)
+                unmatched = int(counts["unmatched"] or 0)
+                invalid = int(counts["invalid"] or 0)
+                status = "review_required" if review_count or unmatched or invalid else "ready"
+                connection.execute(
+                    """UPDATE batches SET status=?,total_items=?,matched_auto_count=?,
+                       review_required_count=?,unmatched_count=?,invalid_count=?,updated_at=?
+                       WHERE id=?""",
+                    (
+                        status,
+                        int(counts["total"] or 0),
+                        int(counts["automatic"] or 0),
+                        review_count,
+                        unmatched,
+                        invalid,
+                        now(),
+                        batch_id,
+                    ),
+                )
+            connection.execute(
+                "DELETE FROM product_analysis_jobs WHERE product_id=?", (product_id,)
             )
             connection.execute("DELETE FROM product_aliases WHERE product_id=?", (product_id,))
             connection.execute("DELETE FROM product_images WHERE product_id=?", (product_id,))
@@ -474,7 +549,10 @@ class ProductRepository:
                 "(SELECT 1 FROM products WHERE family_id=?)",
                 (product["family_id"], product["family_id"]),
             )
-        return ProductRemoval("deleted", paths)
+        directories = (Path("products") / product_id,) + tuple(
+            Path("runs") / run_id for run_id in run_ids
+        )
+        return ProductRemoval("deleted", image_paths + artifact_paths, directories)
 
     def restore(self, product_id: str) -> None:
         with self.db.transaction() as connection:
@@ -817,9 +895,15 @@ class RunRepository:
         with self.db.transaction() as connection:
             row = connection.execute(
                 """SELECT s.* FROM stages s JOIN runs r ON r.id=s.run_id
-                   WHERE s.status='pending' AND r.status IN ('queued','running')
+                   WHERE r.status IN ('queued','running')
+                     AND s.status='pending'
                      AND (s.not_before_at IS NULL OR s.not_before_at<=?)
-                   ORDER BY r.created_at,s.rowid LIMIT 1""",
+                   ORDER BY
+                     CASE WHEN s.stage_name='poll_seedance' THEN 1 ELSE 0 END,
+                     r.created_at,
+                     r.rowid,
+                     s.rowid
+                   LIMIT 1""",
                 (claimed_at.isoformat(),),
             ).fetchone()
             if row is None:

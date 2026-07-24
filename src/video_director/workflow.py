@@ -161,14 +161,11 @@ class StageHandlers:
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         images = [self.store.resolve(Path(item["path"])) for item in snapshot["images"]]
         run = self.runs.get(run_id)
-        prompt_controls = [
-            (
-                f"人物偏好：{run['character_prompt']}"
-                if run["character_prompt"]
-                else "人物偏好：留空，由系统自动设计最终人物"
-            ),
-            f"固定场景：{run['fixed_scene_prompt']}" if run["fixed_scene_prompt"] else "固定场景：系统自动设计",
-        ]
+        legacy_analysis = {
+            key: value
+            for key, value in snapshot["analysis"].items()
+            if key not in {"dimensions", "scale_constraints"}
+        }
         plan = self.openai.structured(
             CreativePlan,
             CREATIVE_PLAN_INSTRUCTIONS,
@@ -176,16 +173,12 @@ class StageHandlers:
                 [
                     f"产品词：{snapshot['name']}",
                     "已确认产品事实："
-                    + json.dumps(snapshot["analysis"], ensure_ascii=False, separators=(",", ":")),
-                    f"产品尺寸（权威事实）：{snapshot.get('dimension_summary') or json.dumps(snapshot['dimensions'], ensure_ascii=False, separators=(',', ':'))}",
+                    + json.dumps(legacy_analysis, ensure_ascii=False, separators=(",", ":")),
                     f"用户简单需求：{run['creative_request'] or '自动生成新场景线和新钩子'}",
-                    *prompt_controls,
                 ]
             ),
             images,
         )
-        if not plan.protagonist.strip():
-            raise RuntimeError("creative plan protagonist missing")
         self._write(
             run_id,
             "generate_creative_plan",
@@ -204,16 +197,11 @@ class StageHandlers:
         plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
-        run = self.runs.get(run_id)
         self._write(
             run_id,
             "compile_board_prompt",
             "board-prompt.txt",
-            compile_board_prompt(
-                plan,
-                product,
-                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
-            ).encode(),
+            compile_board_prompt(plan, product).encode(),
             "text/plain",
         )
 
@@ -238,30 +226,10 @@ class StageHandlers:
         plan = self._path(run_id, "creative-plan.json")
         if board is None or plan is None:
             raise RuntimeError("storyboard inputs missing")
-        creative_plan = CreativePlan.model_validate_json(plan.read_text(encoding="utf-8"))
-        final_character = creative_plan.protagonist.strip()
-        if not final_character:
-            raise RuntimeError("creative plan protagonist missing")
-        snapshot_path = self._path(run_id, "input-snapshot.json")
-        if snapshot_path is None:
-            raise RuntimeError("storyboard input snapshot missing")
-        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
-        dimensions_text = "产品尺寸（权威事实）：" + str(
-            snapshot.get("dimension_summary")
-            or json.dumps(snapshot["dimensions"], ensure_ascii=False)
-        )
-        run = self.runs.get(run_id)
         storyboard = self.openai.structured(
             Storyboard,
             STORYBOARD_INSTRUCTIONS,
-            "\n".join(
-                [
-                    creative_plan.model_dump_json(indent=2),
-                    dimensions_text,
-                    f"最终人物设定：{final_character}",
-                    f"固定场景：{run['fixed_scene_prompt'] or '系统自动设计'}",
-                ]
-            ),
+            plan.read_text(encoding="utf-8"),
             [board],
         )
         self._write(
@@ -277,26 +245,17 @@ class StageHandlers:
             return
         storyboard_path = self._path(run_id, "storyboard.json")
         snapshot_path = self._path(run_id, "input-snapshot.json")
-        plan_path = self._path(run_id, "creative-plan.json")
-        if storyboard_path is None or snapshot_path is None or plan_path is None:
+        if storyboard_path is None or snapshot_path is None:
             raise RuntimeError("Seedance prompt inputs missing")
         storyboard = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
-        plan = CreativePlan.model_validate_json(plan_path.read_text(encoding="utf-8"))
         snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
         product = ProductAnalysis.model_validate(snapshot["analysis"])
-        run = self.runs.get(run_id)
-        request = str(run["creative_request"])
+        request = str(self.runs.get(run_id)["creative_request"])
         self._write(
             run_id,
             "compile_seedance_prompt",
             "seedance-prompt.txt",
-            compile_seedance_prompt(
-                storyboard,
-                product,
-                request,
-                protagonist=plan.protagonist,
-                fixed_scene_prompt=str(run["fixed_scene_prompt"]),
-            ).encode(),
+            compile_seedance_prompt(storyboard, product, request).encode(),
             "text/plain",
         )
 

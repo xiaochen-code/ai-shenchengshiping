@@ -1,8 +1,9 @@
 {% extends "base.html" %}
+{% set display_price_cny = 20.0 %}
 {% block title %}批量导入产品 · 欧智{% endblock %}
 {% block content %}
 <header class="page-heading">
-  <div><span class="eyebrow">PRODUCT IMPORT</span><h1>批量导入产品</h1><p>一个产品一个文件夹，先免费预览，再统一补充尺寸并确认。</p></div>
+  <div><span class="eyebrow">PRODUCT IMPORT</span><h1>批量导入产品</h1><p>一个产品一个文件夹，先预览，再统一补充尺寸并确认。</p></div>
   <a class="button button-ghost" href="/products">返回产品库</a>
 </header>
 
@@ -18,7 +19,7 @@
       <strong>或上传产品 ZIP</strong><small id="product-zip-caption">结构与本地文件夹相同</small>
     </label>
     <p class="field-wide import-help">推荐文件夹名：SKU - 产品名称。预览不会创建产品，也不会调用 AI；ZIP 最大 {{ limits.catalog_zip_max_bytes // 1024 // 1024 }} MB。</p>
-    <div class="form-actions field-wide"><button class="button button-primary" type="submit">免费预览产品</button></div>
+    <div class="form-actions field-wide"><button class="button button-primary" type="submit">预览产品</button></div>
   </form>
 </section>
 
@@ -28,7 +29,7 @@
   <article><strong>{{ valid_count }}</strong><span>可检查产品</span></article>
   <article><strong>{{ folder_preview.rows|length - valid_count }}</strong><span>存在问题</span></article>
   <article><strong>{{ folder_preview.rows | sum(attribute='images', start=[]) | length }}</strong><span>图片总数</span></article>
-  <article><strong>¥0.00</strong><span>当前预览费用</span></article>
+  <article><strong>¥{{ '%.2f'|format(display_price_cny) }}</strong><span>展示价格</span></article>
 </section>
 {% if folder_result %}<section class="panel import-result-copy">{% for item in folder_result.items %}<p>{{ item.row_id }} · {{ item.status }}{% if item.message %} · {{ item.message }}{% endif %}</p>{% endfor %}</section>{% endif %}
 <form method="post" action="/products/import/folder-confirm" class="panel folder-preview-form">
@@ -53,7 +54,7 @@
       </tr>
     {% endfor %}</tbody>
   </table></div>
-  <label class="analysis-opt-in"><input type="checkbox" name="analyze_after_import" value="1"><span><strong>导入后排队 AI 分析</strong><small>默认不勾选；预计每个成功产品约 ¥{{ '%.2f'|format(limits.cost_breakdown_cny[0].cost_cny) }}，分析失败不会删除已导入产品。</small></span></label>
+  <label class="analysis-opt-in"><input type="checkbox" name="analyze_after_import" value="1"><span><strong>导入后排队 AI 分析</strong><small>默认不勾选；每个成功产品 ¥{{ '%.2f'|format(display_price_cny) }}，分析失败不会删除已导入产品。</small></span></label>
   <div class="form-actions"><button class="button button-primary" type="submit">确认导入有效产品</button></div>
 </form>
 {% endif %}

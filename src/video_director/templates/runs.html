@@ -2,7 +2,7 @@
 {% block title %}生成任务 · 欧智{% endblock %}
 {% block content %}
 {% set completed_count = (runs | selectattr('status', 'equalto', 'completed') | list | length) + (runs | selectattr('status', 'equalto', 'completed_with_warnings') | list | length) %}
-{% set running_count = (runs | selectattr('status', 'equalto', 'waiting') | list | length) + (runs | selectattr('status', 'equalto', 'running') | list | length) + (runs | selectattr('status', 'equalto', 'queued') | list | length) %}
+{% set running_count = runs | selectattr('status', 'equalto', 'running') | list | length %}
 {% set failed_count = (runs | selectattr('status', 'equalto', 'failed') | list | length) + (runs | selectattr('status', 'equalto', 'submission_unknown') | list | length) %}
 <header class="page-heading">
   <div>
@@ -41,15 +41,23 @@
       <span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 12h14M5 19h14"/></svg></span>
       <div><h2>最近任务</h2><p>任务状态由本地 Worker 自动更新。</p></div>
     </div>
-    <span class="live-indicator"><span class="status-dot"></span>实时运行</span>
+    <div class="run-download-toolbar">
+      <span class="live-indicator"><span class="status-dot"></span>实时运行</span>
+      {% if completed_count %}<button class="button button-secondary" type="submit" form="run-download-form">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+        下载选中成片 ZIP
+      </button>{% endif %}
+    </div>
   </div>
   {% if runs %}
+  <form id="run-download-form" method="post" action="/runs/download">
   <div class="table-scroll">
     <table class="run-table">
-      <thead><tr><th>任务</th><th>状态</th><th>当前阶段</th><th>进度</th><th>创建时间</th><th></th></tr></thead>
+      <thead><tr><th class="run-select-cell"><label class="run-select-all"><input type="checkbox" data-run-select-all aria-label="选择全部可下载任务"><span>全选</span></label></th><th>任务</th><th>状态</th><th>当前阶段</th><th>进度</th><th>创建时间</th><th></th></tr></thead>
       <tbody>
       {% for run in runs %}
         <tr>
+          <td class="run-select-cell">{% if run.downloadable %}<input type="checkbox" name="run_ids" value="{{ run.id }}" data-run-select aria-label="选择任务 {{ run.id[:8] }}">{% else %}<span class="run-not-downloadable">—</span>{% endif %}</td>
           <td><a class="run-id" href="/runs/{{ run.id }}"><span class="run-thumb"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span><strong>视频任务</strong><code>{{ run.id[:8] }}</code>{% if run.edit_later_at %}<span class="edit-later-badge">待剪辑</span>{% endif %}</span></a></td>
           <td><span class="status-badge status-{{ run.status }}">{{ status_labels.get(run.status, run.status) }}</span></td>
           <td><span class="stage-name">{{ stage_labels.get(run.current_stage, run.current_stage) }}</span></td>
@@ -61,6 +69,7 @@
       </tbody>
     </table>
   </div>
+  </form>
   {% else %}
   <div class="empty-state table-empty">
     <span class="empty-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m10 9 5 3-5 3V9Z"/></svg></span>

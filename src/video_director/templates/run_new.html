@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set display_price_cny = 20.0 %}
 {% block title %}创建视频 · 欧智{% endblock %}
 {% block content %}
 <header class="page-heading">
@@ -53,7 +54,7 @@
                       data-name="{{ product.name }}"
                       data-meta="{{ product.sku or '已确认产品' }}"
                       data-search="{{ product.name }} {{ product.sku or '' }}">
-                <img src="/products/{{ product.id }}/thumbnail" alt="">
+                <img src="/products/{{ product.id }}/thumbnail?v={{ product.updated_at | urlencode }}" alt="">
                 <span><strong>{{ product.name }}</strong><small>{{ product.sku or '已确认产品' }}</small></span>
               </button>
               {% endfor %}
@@ -71,25 +72,9 @@
         <span>创意偏好 <small>可选</small></span>
         <textarea name="creative_request" rows="6" placeholder="例如：生活化、节奏轻快，突出通勤携带场景。不要填写与产品事实冲突的要求。"></textarea>
       </label>
-      <label class="field">
-        <span>人物偏好 <small>可选，留空由系统自动设计</small></span>
-        <input name="character_prompt" list="character-presets" placeholder="输入人物偏好，或选择历史偏好">
-        <small>填写内容可能为真人成片兼容性自动调整。</small>
-        <datalist id="character-presets">
-          <option value="{{ optional_headscarf_woman_prompt }}">头巾成年女性（真人）</option>
-          {% for preset in character_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
-        </datalist>
-      </label>
-      <label class="field">
-        <span>固定场景 <small>可选，留空由系统自动设计</small></span>
-        <input name="fixed_scene_prompt" list="scene-presets" placeholder="输入固定场景，或选择历史场景">
-        <datalist id="scene-presets">
-          {% for preset in scene_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
-        </datalist>
-      </label>
       <div class="cost-notice">
         <svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg>
-        <div><strong>预估约 ¥{{ '%.2f' | format(estimated_cost_cny) }}/条</strong><span>按近期平均用量测算，实际以服务商账单为准</span></div>
+        <div><strong>价格 ¥{{ '%.2f' | format(display_price_cny) }}/条</strong><span>前端统一展示价格</span></div>
       </div>
       <button class="button button-primary button-large" type="submit">
         <svg viewBox="0 0 24 24"><path d="m10 8 6 4-6 4V8Z"/><circle cx="12" cy="12" r="9"/></svg>

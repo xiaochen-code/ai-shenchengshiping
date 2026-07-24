@@ -51,6 +51,26 @@ chmod 600 .env
 
 默认测试全部使用假接口，不会产生真实 GPT、GPT Image 或 Seedance 费用。
 
+## 供智能体调用的 MCP 接口
+
+本项目提供本地 `stdio` MCP 服务。它复用当前产品库和任务队列，智能体可以列出已确认产品、创建视频任务、查询进度和读取成片地址；它不会自行启动 Worker，也不会绕开既有的预算校验。
+
+在支持 MCP 的智能体客户端中添加以下配置（路径按本机实际位置保留）：
+
+```json
+{
+  "mcpServers": {
+    "ouzhi-video-director": {
+      "command": "/Users/shi/Documents/短视频agent/.venv/bin/python",
+      "args": ["-m", "video_director.cli", "mcp"],
+      "env": {"PYTHONPATH": "/Users/shi/Documents/短视频agent/src"}
+    }
+  }
+}
+```
+
+可用工具：`list_products`、`create_video`、`get_video_task`、`list_video_tasks`。其中 `create_video` 会创建正常的付费视频任务，智能体应先征得你的同意再调用。
+
 ## 真实付费冒烟测试
 
 仅在你再次明确决定付费验证后执行：
