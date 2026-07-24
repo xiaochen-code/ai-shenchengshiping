@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% set display_price_cny = 20.0 %}
+{% set display_total_cny = preview.video_count * display_price_cny if preview else 0 %}
 {% block title %}确认快速批次 · 欧智{% endblock %}
 {% block content %}
 <header class="page-heading quick-confirm-heading">
@@ -20,7 +22,7 @@
 {% endif %}
 
 {% if preview %}
-<form action="/batches/quick/start" method="post" class="quick-confirm-form" data-quick-confirm data-product-count="{{ preview.product_count }}" data-cost-per-item="{{ preview.estimated_cost_per_item }}">
+<form action="/batches/quick/start" method="post" class="quick-confirm-form" data-quick-confirm data-product-count="{{ preview.product_count }}" data-cost-per-item="{{ display_price_cny }}">
   <input type="hidden" name="start_key" value="{{ start_key }}">
   <div class="quick-confirm-layout">
     <section class="panel quick-confirm-products" aria-labelledby="quick-confirm-products-title">
@@ -45,8 +47,6 @@
               <textarea name="creative_request__{{ product.id }}" placeholder="仅覆盖这个产品的统一偏好">{{ overrides.get(product.id, '') }}</textarea>
             </label>
             <label class="field"><span>单独生成数量</span><input type="number" min="1" max="10" step="1" name="variant_count__{{ product.id }}" placeholder="跟随统一数量" data-quick-variant-count></label>
-            <label class="field"><span>单独人物偏好</span><input name="character_prompt__{{ product.id }}" list="quick-character-presets" placeholder="留空跟随统一人物偏好"></label>
-            <label class="field"><span>单独固定场景</span><input name="fixed_scene_prompt__{{ product.id }}" list="quick-scene-presets" placeholder="留空跟随统一场景"></label>
           </details>
         </article>
         {% endfor %}
@@ -60,7 +60,7 @@
       <div class="quick-confirm-settings-body">
         <label class="field">
           <span>统一创意偏好</span>
-          <textarea name="global_creative_request" placeholder="为每个产品自动生成新场景和新钩子">{{ global_creative_request }}</textarea>
+          <textarea name="global_creative_request" placeholder="为每个产品自动生成新场景和新钩子">{{ global_creative_request or '' }}</textarea>
           <small>单独偏好留空时使用这里的设置。</small>
         </label>
         <label class="field">
@@ -68,21 +68,10 @@
           <input name="default_variant_count" type="number" min="1" max="10" step="1" value="1" required data-quick-default-count>
           <small>每个产品默认生成 1–10 条独立视频。</small>
         </label>
-        <label class="field">
-          <span>统一人物偏好 <small>可选</small></span>
-          <input name="global_character_prompt" list="quick-character-presets" placeholder="留空由系统自动设计人物">
-          <small>留空由系统自动设计；填写内容可能为真人成片兼容性自动调整。</small>
-        </label>
-        <datalist id="quick-character-presets">
-          <option value="{{ optional_headscarf_woman_prompt }}">头巾成年女性（真人）</option>
-          {% for preset in character_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}
-        </datalist>
-        <label class="field"><span>统一固定场景 <small>可选</small></span><input name="global_fixed_scene_prompt" list="quick-scene-presets" placeholder="留空由系统自动设计场景"></label>
-        <datalist id="quick-scene-presets">{% for preset in scene_presets %}<option value="{{ preset.value }}">{{ preset.label }}</option>{% endfor %}</datalist>
         <div class="quick-confirm-number-fields">
           <label class="field">
             <span>预算上限（人民币）</span>
-            <input name="budget_limit" type="number" min="{{ preview.estimated_total_cost }}" step="0.01" value="{{ budget_limit if budget_limit is not none else '%.2f'|format(preview.estimated_total_cost) }}" required>
+            <input name="budget_limit" type="number" min="{{ display_total_cny }}" step="0.01" value="{{ budget_limit if budget_limit is not none else '%.2f'|format(display_total_cny) }}" required>
           </label>
           <label class="field">
             <span>并发任务数</span>
@@ -90,11 +79,11 @@
           </label>
         </div>
         <dl class="quick-confirm-estimate">
-          <div><dt>单条预估</dt><dd>¥{{ '%.2f'|format(preview.estimated_cost_per_item) }}</dd></div>
-          <div><dt>总计预估</dt><dd>¥{{ '%.2f'|format(preview.estimated_total_cost) }}</dd></div>
+          <div><dt>单条价格</dt><dd>¥{{ '%.2f'|format(display_price_cny) }}</dd></div>
+          <div><dt>总价</dt><dd>¥{{ '%.2f'|format(display_total_cny) }}</dd></div>
         </dl>
         <button class="button button-primary" type="submit">
-          确认并开始生成 <span data-quick-submit-total>{{ preview.video_count }}</span> 条 · 预计 ¥<span data-quick-total-cost>{{ '%.2f'|format(preview.estimated_total_cost) }}</span><span class="visually-hidden">确认并开始生成 {{ preview.video_count }} 条；预计 ¥{{ '%.2f'|format(preview.estimated_total_cost) }}</span>
+          确认并开始生成 <span data-quick-submit-total>{{ preview.video_count }}</span> 条 · ¥<span data-quick-total-cost>{{ '%.2f'|format(display_total_cny) }}</span><span class="visually-hidden">确认并开始生成 {{ preview.video_count }} 条；总价 ¥{{ '%.2f'|format(display_total_cny) }}</span>
         </button>
       </div>
     </aside>

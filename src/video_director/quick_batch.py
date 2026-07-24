@@ -120,10 +120,6 @@ class QuickBatchService:
         *,
         default_variant_count: int = 1,
         per_product_variant_counts: dict[str, int] | None = None,
-        global_character_prompt: str = "",
-        global_fixed_scene_prompt: str = "",
-        per_product_character_prompts: dict[str, str] | None = None,
-        per_product_fixed_scene_prompts: dict[str, str] | None = None,
         start_key: str,
     ) -> str:
         unique_ids = list(dict.fromkeys(product_ids))
@@ -137,8 +133,6 @@ class QuickBatchService:
         if type(concurrency_limit) is not int:
             raise ValueError("并发必须是整数")
         variant_count_overrides = per_product_variant_counts or {}
-        character_overrides = per_product_character_prompts or {}
-        scene_overrides = per_product_fixed_scene_prompts or {}
         resolved_counts = self._resolve_variant_counts(
             unique_ids,
             default_variant_count,
@@ -152,10 +146,6 @@ class QuickBatchService:
             concurrency_limit,
             default_variant_count,
             variant_count_overrides,
-            global_character_prompt,
-            global_fixed_scene_prompt,
-            character_overrides,
-            scene_overrides,
         )
         with self.db.transaction() as connection:
             existing = connection.execute(
@@ -203,18 +193,11 @@ class QuickBatchService:
                 request_sha256,
             )
             global_request = global_creative_request.strip()
-            global_character = global_character_prompt.strip()
-            global_scene = global_fixed_scene_prompt.strip()
             for product in products:
                 base_request = (
                     per_product_creative_requests.get(product.id, "").strip()
                     or global_request
                 )
-                character = (
-                    character_overrides.get(product.id, "").strip()
-                    or global_character
-                )
-                scene = scene_overrides.get(product.id, "").strip() or global_scene
                 count = resolved_counts[product.id]
                 for variant_index in range(1, count + 1):
                     request = (
@@ -224,7 +207,6 @@ class QuickBatchService:
                             base_request,
                             variant_index,
                             count,
-                            fixed_scene=bool(scene),
                         )
                     )
                     item_id = self.batches.add_quick_item_in_transaction(
@@ -249,8 +231,6 @@ class QuickBatchService:
                                 "variant_count": str(count),
                             },
                             creative_request=request,
-                            character_prompt=character,
-                            fixed_scene_prompt=scene,
                         ),
                     )
                     snapshot = self.products.snapshot_in_transaction(
@@ -262,8 +242,6 @@ class QuickBatchService:
                         product.id,
                         snapshot,
                         request,
-                        character_prompt=character,
-                        fixed_scene_prompt=scene,
                         initial_status="waiting",
                     )
                     self.batches.bind_quick_run_in_transaction(
@@ -282,10 +260,6 @@ class QuickBatchService:
         concurrency_limit: int,
         default_variant_count: int,
         per_product_variant_counts: dict[str, int],
-        global_character_prompt: str,
-        global_fixed_scene_prompt: str,
-        per_product_character_prompts: dict[str, str],
-        per_product_fixed_scene_prompts: dict[str, str],
     ) -> str:
         selected_ids = set(product_ids)
         canonical = {
@@ -293,8 +267,6 @@ class QuickBatchService:
             "concurrency_limit": concurrency_limit,
             "default_variant_count": default_variant_count,
             "global_creative_request": global_creative_request.strip(),
-            "global_character_prompt": global_character_prompt.strip(),
-            "global_fixed_scene_prompt": global_fixed_scene_prompt.strip(),
             "per_product_creative_requests": [
                 {
                     "creative_request": per_product_creative_requests.get(
@@ -311,24 +283,6 @@ class QuickBatchService:
                 }
                 for product_id in sorted(per_product_variant_counts)
                 if product_id in selected_ids
-            ],
-            "per_product_character_prompts": [
-                {
-                    "character_prompt": per_product_character_prompts.get(
-                        product_id, ""
-                    ).strip(),
-                    "product_id": product_id,
-                }
-                for product_id in sorted(product_ids)
-            ],
-            "per_product_fixed_scene_prompts": [
-                {
-                    "fixed_scene_prompt": per_product_fixed_scene_prompts.get(
-                        product_id, ""
-                    ).strip(),
-                    "product_id": product_id,
-                }
-                for product_id in sorted(product_ids)
             ],
             "product_ids": product_ids,
         }
@@ -381,20 +335,11 @@ class QuickBatchService:
         base_request: str,
         variant_index: int,
         variant_count: int,
-        *,
-        fixed_scene: bool,
     ) -> str:
         directive = (
             f"系统变体要求：当前为同产品变体 {variant_index}/{variant_count}；"
             "与其他变体使用不同的前三秒钩子、动作、机位和镜头组织。"
         )
-        if fixed_scene:
-            directive += (
-                "固定场景时保持主要环境不变，"
-                "仅变化场景内子区域、构图、动作和机位。"
-            )
-        else:
-            directive += "未固定场景，可变化使用场景。"
         normalized_base = base_request.strip()
         return f"{normalized_base}\n{directive}" if normalized_base else directive
 
@@ -405,7 +350,7 @@ class QuickBatchService:
         rows = connection.execute(
             f"""SELECT p.id,p.name,p.sku,p.dimension_length,p.dimension_width,
                p.dimension_height,p.dimension_unit,p.archived_at,p.analysis_status,
-               p.confirmed_at,COUNT(pi.id) AS image_count
+               p.confirmed_at,p.updated_at,COUNT(pi.id) AS image_count
                FROM products p
                LEFT JOIN product_images pi ON pi.product_id=p.id
                WHERE p.id IN ({placeholders})
@@ -435,7 +380,9 @@ class QuickBatchService:
                         f"{row['dimension_length']:g} × {row['dimension_width']:g} × "
                         f"{row['dimension_height']:g} {row['dimension_unit']}"
                     ),
-                    thumbnail_url=f"/products/{row['id']}/thumbnail",
+                    thumbnail_url=(
+                        f"/products/{row['id']}/thumbnail?v={row['updated_at']}"
+                    ),
                 )
             )
         if issues:

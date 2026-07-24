@@ -248,7 +248,10 @@ def test_scheduler_does_not_recover_archived_direct_match(local_system) -> None:
                started_at='now' WHERE id=?""",
             (batch_id,),
         )
-    assert services.products.remove(product_id).mode == "archived"
+    with services.db.transaction() as connection:
+        connection.execute(
+            "UPDATE products SET archived_at='now' WHERE id=?", (product_id,)
+        )
 
     assert services.batch_scheduler.tick() == []
     assert services.batches.get_item(item_id)["run_id"] is None

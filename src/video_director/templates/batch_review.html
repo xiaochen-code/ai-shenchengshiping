@@ -24,7 +24,7 @@
     {% if item.candidates %}<div class="candidate-list">
       {% for candidate in item.candidates %}{% set product = products_by_id.get(candidate.product_id) %}
       <article class="candidate-card">
-        {% if product and product.image_count %}<img src="/products/{{ candidate.product_id }}/thumbnail" alt="{{ candidate.sku }} 产品图">{% endif %}
+        {% if product and product.image_count %}<img src="/products/{{ candidate.product_id }}/thumbnail?v={{ product.updated_at | urlencode }}" alt="{{ candidate.sku }} 产品图">{% endif %}
         <strong>{{ candidate.sku or '待补 SKU' }}</strong><code>{{ candidate.product_id }}</code>
         {% for conflict in candidate.conflicts %}<span class="conflict-chip">{{ conflict }}</span>{% endfor %}
       </article>{% endfor %}

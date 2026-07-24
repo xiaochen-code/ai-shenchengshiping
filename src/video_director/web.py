@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
+import shutil
+import tempfile
 from typing import Annotated
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -14,13 +16,14 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from video_director.batch_budget import BatchBudgetService
 from video_director.batch_files import build_batch_template
 from video_director.catalog_images import ImageZipLimits, SafeImageFetcher, validate_image
 from video_director.catalog_import import CatalogImporter
-from video_director.catalog import ProductDimensions
+from video_director.catalog import CatalogRow, ProductDimensions
 from video_director.batch_repos import BatchRepository
 from video_director.batch_scheduler import BatchScheduler
 from video_director.batch_service import BatchService
@@ -33,7 +36,10 @@ from video_director.product_index import ProductVectorIndex, QdrantTransport
 from video_director.product_matcher import LlmEvidenceReviewer, ProductMatcher
 from video_director.prompt_presets import PromptPresetRepository
 from video_director.product_folder_import import ProductFolderImporter
-from video_director.product_review import parse_product_review
+from video_director.product_review import (
+    format_product_analysis_json,
+    parse_product_analysis_json,
+)
 from video_director.product_analysis_queue import ProductAnalysisQueue
 from video_director.providers.errors import TransientProviderError
 from video_director.quick_batch import (
@@ -65,13 +71,6 @@ BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 XLSX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
-OPTIONAL_HEADSCARF_WOMAN_PROMPT = (
-    "30至40岁的马来西亚成年女性，佩戴素色端庄头巾，"
-    "穿现代简洁长袖日常服装，面容成熟自然，亲切自信，"
-    "真人电商广告摄影风格。"
-)
-
-
 def format_beijing_time(value: object) -> str:
     parsed = datetime.fromisoformat(str(value))
     if parsed.tzinfo is None:
@@ -294,6 +293,11 @@ def products_page(request: Request) -> HTMLResponse:
         product["analysis"] = (
             json.loads(str(product["analysis_json"])) if product["analysis_json"] else None
         )
+        product["analysis_json_display"] = (
+            format_product_analysis_json(str(product["analysis_json"]))
+            if product["analysis_json"]
+            else ""
+        )
         profile = str(product.get("dimension_profile") or "standard")
         product["dimension_value_1"] = product.get("dimension_length")
         product["dimension_value_2"] = (
@@ -379,9 +383,6 @@ def quick_batch_confirmation_response(
             "budget_limit": budget_limit,
             "concurrency_limit": concurrency_limit,
             "start_key": start_key,
-            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
-            "character_presets": request.app.state.services.prompt_presets.list_active("character"),
-            "scene_presets": request.app.state.services.prompt_presets.list_active("scene"),
         },
         status_code=status_code,
     )
@@ -433,16 +434,6 @@ async def quick_batch_start(request: Request) -> Response:
         product_id: str(form.get(f"creative_request__{product_id}", ""))
         for product_id in unique_ids
     }
-    global_character_prompt = str(form.get("global_character_prompt", ""))
-    character_overrides = {
-        product_id: str(form.get(f"character_prompt__{product_id}", ""))
-        for product_id in unique_ids
-    }
-    global_fixed_scene_prompt = str(form.get("global_fixed_scene_prompt", ""))
-    scene_overrides = {
-        product_id: str(form.get(f"fixed_scene_prompt__{product_id}", ""))
-        for product_id in unique_ids
-    }
     default_variant_value = str(form.get("default_variant_count", "1"))
     budget_value = str(form.get("budget_limit", ""))
     concurrency_value = str(form.get("concurrency_limit", ""))
@@ -479,10 +470,6 @@ async def quick_batch_start(request: Request) -> Response:
             concurrency_limit,
             default_variant_count=default_variant_count,
             per_product_variant_counts=variant_count_overrides,
-            global_character_prompt=global_character_prompt,
-            global_fixed_scene_prompt=global_fixed_scene_prompt,
-            per_product_character_prompts=character_overrides,
-            per_product_fixed_scene_prompts=scene_overrides,
             start_key=start_key,
         )
         services.batch_scheduler.tick()
@@ -954,7 +941,13 @@ def product_thumbnail(request: Request, product_id: str) -> FileResponse:
         raise HTTPException(404, "产品不存在") from error
     if not images:
         raise HTTPException(404, "产品图片不存在")
-    return FileResponse(images[0])
+    return FileResponse(
+        images[0],
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @router.post("/products")
@@ -1002,19 +995,27 @@ async def create_product(
                 "dimension_notes": dimension_notes,
             }
         )
-        product_id = services.products.create(
-            name.strip(),
-            user_notes,
-            sku=sku.strip(),
-            family_name=family_name.strip(),
-            brand=brand.strip(),
-            model_number=model_number.strip(),
-            color=color.strip(),
+        product_id, _ = services.products.upsert_catalog_product(
+            CatalogRow(
+                source_row=2,
+                sku=sku.strip(),
+                product_name=name.strip(),
+                family_name=family_name.strip(),
+                brand=brand.strip(),
+                model_number=model_number.strip(),
+                color=color.strip(),
+                dimensions=selection.dimensions,
+                dimension_profile=selection.profile,
+                dimension_labels=list(selection.labels),
+                dimension_notes=selection.notes,
+                user_notes=user_notes,
+            ),
+            replace_aliases=False,
         )
-        services.products.set_dimension_selection(product_id, selection)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
-    for index, (payload, mime, width, height, suffix) in enumerate(decoded):
+    image_offset = len(services.products.image_paths(product_id))
+    for index, (payload, mime, width, height, suffix) in enumerate(decoded, image_offset):
         relative = Path("products") / product_id / f"{uuid4()}{suffix}"
         stored = services.store.atomic_write(relative, payload)
         services.products.add_image(
@@ -1085,6 +1086,8 @@ def remove_product(request: Request, product_id: str) -> RedirectResponse:
         raise HTTPException(404, "产品不存在") from error
     for relative in result.obsolete_paths:
         services.store.resolve(relative).unlink(missing_ok=True)
+    for relative in result.obsolete_directories:
+        shutil.rmtree(services.store.resolve(relative), ignore_errors=True)
     try:
         services.product_index.delete(product_id)
     except (OSError, ValueError, TransientProviderError, UnexpectedResponse, ResponseHandlingException):
@@ -1116,17 +1119,17 @@ def analyze_product(request: Request, product_id: str) -> RedirectResponse:
 
 
 @router.post("/products/{product_id}/confirm")
-async def confirm_product(
+def confirm_product(
     request: Request,
     product_id: str,
+    analysis_json: Annotated[str, Form()],
 ) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
-        form = await request.form()
-        review = parse_product_review(form)
-        services.products.review_and_confirm(product_id, review)
+        analysis = parse_product_analysis_json(analysis_json)
+        services.products.confirm(product_id, analysis)
     except ValueError as error:
-        raise HTTPException(422, str(error)) from error
+        raise HTTPException(422, "产品分析 JSON 无效") from error
     try:
         services.product_index.upsert(product_id)
     except (
@@ -1149,9 +1152,6 @@ def new_run_page(request: Request, product_id: str | None = None) -> HTMLRespons
         {
             "products": services.products.list_confirmed(),
             "selected_product_id": product_id,
-            "optional_headscarf_woman_prompt": OPTIONAL_HEADSCARF_WOMAN_PROMPT,
-            "character_presets": services.prompt_presets.list_active("character"),
-            "scene_presets": services.prompt_presets.list_active("scene"),
             **cost_context(services.settings),
         },
     )
@@ -1162,8 +1162,6 @@ def create_run(
     request: Request,
     product_id: Annotated[str, Form()],
     creative_request: Annotated[str, Form()] = "",
-    character_prompt: Annotated[str, Form()] = "",
-    fixed_scene_prompt: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
     services: Services = request.app.state.services
     try:
@@ -1175,8 +1173,6 @@ def create_run(
         product_id,
         snapshot,
         creative_request,
-        character_prompt=character_prompt,
-        fixed_scene_prompt=fixed_scene_prompt,
     )
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
@@ -1203,6 +1199,12 @@ def runs_page(request: Request) -> HTMLResponse:
         stages = services.runs.list_stages(str(run["id"]))
         succeeded = sum(stage["status"] == "succeeded" for stage in stages)
         run["progress"] = round(succeeded / len(STAGES) * 100)
+        video = services.artifacts.latest(str(run["id"]), "final.mp4")
+        run["downloadable"] = bool(
+            run["status"] in {"completed", "completed_with_warnings"}
+            and video
+            and services.store.resolve(Path(str(video["relative_path"]))).is_file()
+        )
     return templates.TemplateResponse(
         request,
         "runs.html",
@@ -1211,6 +1213,64 @@ def runs_page(request: Request) -> HTMLResponse:
             "stage_labels": STAGE_LABELS,
             "status_labels": STATUS_LABELS,
         },
+    )
+
+
+@router.post("/runs/download")
+def download_run_archive(
+    request: Request,
+    run_ids: Annotated[list[str], Form()] = [],
+) -> FileResponse:
+    unique_ids = list(dict.fromkeys(run_ids))
+    if not unique_ids:
+        raise HTTPException(422, "请至少选择一个已完成任务")
+    if len(unique_ids) > 100:
+        raise HTTPException(422, "每次最多批量下载 100 个任务")
+
+    services: Services = request.app.state.services
+    selected: list[tuple[str, Path, str]] = []
+    for run_id in unique_ids:
+        try:
+            run = services.runs.get(run_id)
+        except ValueError:
+            continue
+        if run["status"] not in {"completed", "completed_with_warnings"}:
+            continue
+        artifact = services.artifacts.latest(run_id, "final.mp4")
+        if artifact is None:
+            continue
+        video_path = services.store.resolve(Path(str(artifact["relative_path"])))
+        if not video_path.is_file():
+            continue
+        try:
+            snapshot = json.loads(str(run["product_snapshot_json"]))
+        except (TypeError, json.JSONDecodeError):
+            snapshot = {}
+        label = str(snapshot.get("sku") or snapshot.get("name") or "product")
+        safe_label = "".join(
+            character if character.isalnum() or character in "-_" else "_"
+            for character in label
+        ).strip("_")[:60] or "product"
+        selected.append((run_id, video_path, safe_label))
+    if not selected:
+        raise HTTPException(422, "所选任务中没有可下载的已完成成片")
+
+    handle = tempfile.NamedTemporaryFile(prefix="ouzhi-history-", suffix=".zip", delete=False)
+    archive_path = Path(handle.name)
+    handle.close()
+    try:
+        with ZipFile(archive_path, "w") as archive:
+            for index, (run_id, video_path, label) in enumerate(selected, 1):
+                archive.write(video_path, f"{index:03d}_{label}_{run_id[:8]}.mp4")
+    except Exception:
+        archive_path.unlink(missing_ok=True)
+        raise
+    filename = f"欧智历史成片-{datetime.now(BEIJING_TZ):%Y%m%d-%H%M%S}.zip"
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=filename,
+        background=BackgroundTask(archive_path.unlink, missing_ok=True),
     )
 
 

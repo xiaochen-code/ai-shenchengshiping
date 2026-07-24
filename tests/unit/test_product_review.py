@@ -1,7 +1,11 @@
 import pytest
 
 from video_director.models import ProductAnalysis
-from video_director.product_review import parse_product_review
+from video_director.product_review import (
+    format_product_analysis_json,
+    parse_product_analysis_json,
+    parse_product_review,
+)
 
 
 def valid_review_form(**changes):
@@ -56,3 +60,21 @@ def test_review_requires_core_fields(field, message):
 def test_review_returns_valid_product_analysis():
     review = parse_product_review(valid_review_form())
     assert isinstance(review.analysis, ProductAnalysis)
+
+
+def test_analysis_json_round_trips_through_chinese_field_names():
+    analysis = parse_product_review(valid_review_form()).analysis
+
+    displayed = format_product_analysis_json(analysis.model_dump_json())
+    restored = parse_product_analysis_json(displayed)
+
+    assert '"产品尺寸"' in displayed
+    assert '"产品类别"' in displayed
+    assert '"category"' not in displayed
+    assert restored == analysis
+
+
+def test_analysis_json_still_accepts_legacy_english_keys():
+    analysis = parse_product_review(valid_review_form()).analysis
+
+    assert parse_product_analysis_json(analysis.model_dump_json()) == analysis

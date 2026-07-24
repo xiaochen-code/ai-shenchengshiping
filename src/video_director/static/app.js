@@ -374,3 +374,17 @@ document.querySelectorAll("[data-handbook-close]").forEach((button) => {
 handbookDialog?.addEventListener("click", (event) => {
   if (event.target === handbookDialog) closeHandbook();
 });
+
+const runSelectAll = document.querySelector("[data-run-select-all]");
+const runSelections = [...document.querySelectorAll("[data-run-select]")];
+const refreshRunSelectAll = () => {
+  if (!runSelectAll) return;
+  const checked = runSelections.filter((input) => input.checked).length;
+  runSelectAll.checked = runSelections.length > 0 && checked === runSelections.length;
+  runSelectAll.indeterminate = checked > 0 && checked < runSelections.length;
+};
+runSelectAll?.addEventListener("change", () => {
+  runSelections.forEach((input) => { input.checked = runSelectAll.checked; });
+  refreshRunSelectAll();
+});
+runSelections.forEach((input) => input.addEventListener("change", refreshRunSelectAll));

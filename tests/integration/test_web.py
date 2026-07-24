@@ -1,5 +1,7 @@
 from io import BytesIO
 from pathlib import Path
+import re
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,12 +11,13 @@ from pydantic import SecretStr
 from video_director.config import Settings
 from video_director.catalog import ProductDimensions
 from video_director.models import CreativePlan, ProductAnalysis, Shot, ShotOutline, Storyboard
+from video_director.product_review import format_product_analysis_json
 from video_director.web import build_services, create_app
 
 
-def png() -> bytes:
+def png(color: str = "white") -> bytes:
     output = BytesIO()
-    Image.new("RGB", (64, 64), "white").save(output, format="PNG")
+    Image.new("RGB", (64, 64), color).save(output, format="PNG")
     return output.getvalue()
 
 
@@ -100,7 +103,7 @@ class FakeOpenAI:
                     sound="city ambience",
                     selling_point="easy to carry" if number >= 3 else "problem hook",
                     transition="match cut",
-                    asset_aliases=(["@画板", "@产品图"] if number >= 3 else ["@画板"]),
+                    asset_aliases=(["@画板", "@参考产品图"] if number >= 3 else ["@画板"]),
                 )
                 for number in range(1, 9)
             ],
@@ -177,37 +180,26 @@ def test_dimension_route_saves_values_and_resets_analysis(app_services) -> None:
     assert product["analysis_status"] == "draft"
 
 
-def test_structured_review_updates_name_dimensions_and_analysis_atomically(app_services) -> None:
+def test_chinese_json_review_updates_analysis(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Old name", [png()])
+    product = app_services.products.get(product_id)
+    analysis = ProductAnalysis.model_validate_json(str(product["analysis_json"]))
+    analysis = analysis.model_copy(
+        update={
+            "category": "不锈钢食品容器",
+            "allowed_selling_points": ["分离式上盖"],
+        }
+    )
     response = client.post(
         f"/products/{product_id}/confirm",
-        data={
-            "product_name": "B3 不锈钢食品容器",
-            "category": "不锈钢食品容器",
-            "use_cases": "收纳食物\n盛放点心",
-            "shape_and_structure": "圆形盒体\n分离式上盖",
-            "colors_and_materials": "银色不锈钢",
-            "brand_text": "B3",
-            "identifying_parts": "上盖\n圆形盒体",
-            "allowed_selling_points": "分离式上盖",
-            "forbidden_claims": "不得声称完全密封",
-            "appearance_lock": "保持银色圆形盒体、分离式上盖以及原始外观比例完全一致。",
-            "dimension_profile": "round",
-            "dimension_value_1": "10",
-            "dimension_value_2": "5",
-            "dimension_unit": "cm",
-            "dimension_notes": "",
-        },
+        data={"analysis_json": format_product_analysis_json(analysis.model_dump_json())},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
     product = app_services.products.get(product_id)
-    assert product["name"] == "B3 不锈钢食品容器"
-    assert product["dimension_profile"] == "round"
-    assert product["dimension_width"] == 10
-    assert product["dimension_height"] == 5
+    assert product["name"] == "Old name"
     assert product["analysis_status"] == "confirmed"
     analysis = ProductAnalysis.model_validate_json(str(product["analysis_json"]))
     assert analysis.allowed_selling_points == ["分离式上盖"]
@@ -220,7 +212,7 @@ def test_invalid_review_does_not_partially_update(app_services) -> None:
 
     response = client.post(
         f"/products/{product_id}/confirm",
-        data={"product_name": "Changed"},
+        data={"analysis_json": '{"产品类别": "不完整"}'},
     )
 
     assert response.status_code == 422
@@ -230,18 +222,18 @@ def test_invalid_review_does_not_partially_update(app_services) -> None:
     assert after["analysis_json"] == before["analysis_json"]
 
 
-def test_products_page_uses_structured_chinese_review(app_services) -> None:
+def test_products_page_uses_editable_chinese_json_review(app_services) -> None:
     client = TestClient(create_app(app_services))
     app_services.create_confirmed_product("Cup", [png()])
 
     html = client.get("/products?workspace=1").text
 
-    assert "产品资料与卖点" in html
+    assert "产品分析 JSON" in html
+    assert "人工核对后可直接编辑" in html
     assert "产品类别" in html
     assert "允许使用的卖点" in html
-    assert 'name="analysis_json"' not in html
-    assert "高级 JSON（仅读）" in html
-    assert "尺寸类型" in html
+    assert 'name="analysis_json"' in html
+    assert "高级 JSON（仅读）" not in html
 
 
 def test_user_handbook_is_available_as_a_closable_global_dialog(app_services) -> None:
@@ -342,6 +334,54 @@ def test_missing_download_keeps_edit_later_marker(app_services) -> None:
     assert app_services.runs.get(run_id)["edit_later_at"] is not None
 
 
+def test_completed_history_runs_can_be_downloaded_as_zip(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    first_run = create_completed_run_for_editing(app_services)
+    first = app_services.runs.get(first_run)
+    product_id = str(first["product_id"])
+    second_run = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
+    with app_services.db.transaction() as connection:
+        connection.execute("UPDATE runs SET status='completed' WHERE id=?", (second_run,))
+    stored = app_services.store.atomic_write(
+        Path("runs") / second_run / "final.mp4", b"video"
+    )
+    app_services.artifacts.add(
+        second_run, "validate_media", "final.mp4", stored, "video/mp4"
+    )
+
+    page = client.get("/runs")
+    response = client.post(
+        "/runs/download",
+        data={"run_ids": [first_run, second_run]},
+    )
+
+    assert page.status_code == 200
+    assert "下载选中成片 ZIP" in page.text
+    assert f'value="{first_run}"' in page.text
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with ZipFile(BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert len(names) == 2
+        assert all(name.endswith(".mp4") for name in names)
+        assert [archive.read(name) for name in names] == [b"video", b"video"]
+
+
+def test_history_zip_requires_a_downloadable_completed_run(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    product_id = app_services.create_confirmed_product("Pending Cup", [png()])
+    pending_run = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
+
+    response = client.post("/runs/download", data={"run_ids": pending_run})
+
+    assert response.status_code == 422
+    assert "没有可下载的已完成成片" in response.text
+
+
 def test_create_product_accepts_round_dimensions(app_services) -> None:
     client = TestClient(create_app(app_services))
     response = client.post(
@@ -368,6 +408,38 @@ def test_create_product_accepts_round_dimensions(app_services) -> None:
     assert product["dimension_height"] == 5
 
 
+def test_create_product_updates_existing_sku_and_appends_images(app_services) -> None:
+    client = TestClient(create_app(app_services))
+    common = {
+        "sku": "EXISTING-1",
+        "family_name": "Tray",
+        "dimension_profile": "standard",
+        "dimension_value_1": "25",
+        "dimension_value_2": "20",
+        "dimension_value_3": "5",
+        "dimension_unit": "cm",
+    }
+    first = client.post(
+        "/products",
+        data={**common, "name": "Old tray"},
+        files=[("images", ("white.png", png("white"), "image/png"))],
+        follow_redirects=False,
+    )
+    second = client.post(
+        "/products",
+        data={**common, "name": "Updated tray"},
+        files=[("images", ("black.png", png("black"), "image/png"))],
+        follow_redirects=False,
+    )
+
+    assert first.status_code == 303
+    assert second.status_code == 303
+    product = app_services.products.find_by_identifier("EXISTING-1")
+    assert product is not None
+    assert product["name"] == "Updated tray"
+    assert len(app_services.products.image_paths(str(product["id"]))) == 2
+
+
 def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.products.create("Cup", "", sku="NO-SIZE", family_name="Cup")
@@ -379,7 +451,11 @@ def test_product_without_dimensions_cannot_be_analyzed(app_services) -> None:
 def test_replace_images_replaces_whole_set_and_resets_analysis(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png(), png()])
-    replacement = png()
+    before_page = client.get("/products?workspace=1")
+    before_url = re.search(
+        rf'/products/{product_id}/thumbnail\?v=([^"&]+)', before_page.text
+    )
+    replacement = png("black")
 
     response = client.post(
         f"/products/{product_id}/images/replace",
@@ -391,21 +467,28 @@ def test_replace_images_replaces_whole_set_and_resets_analysis(app_services) -> 
     assert len(app_services.products.image_paths(product_id)) == 1
     assert app_services.products.image_paths(product_id)[0].read_bytes() == replacement
     assert app_services.products.get(product_id)["analysis_status"] == "draft"
+    after_page = client.get("/products?workspace=1")
+    after_url = re.search(
+        rf'/products/{product_id}/thumbnail\?v=([^"&]+)', after_page.text
+    )
+    assert before_url is not None
+    assert after_url is not None
+    assert before_url.group(1) != after_url.group(1)
 
 
-def test_remove_and_restore_referenced_product_from_web(app_services) -> None:
+def test_remove_referenced_product_and_run_from_web(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png()])
-    app_services.runs.create(product_id, app_services.products.snapshot(product_id), "")
+    run_id = app_services.runs.create(
+        product_id, app_services.products.snapshot(product_id), ""
+    )
 
     removed = client.post(f"/products/{product_id}/remove", follow_redirects=False)
     assert removed.status_code == 303
-    assert "result=archived" in removed.headers["location"]
-    assert product_id in {row["id"] for row in app_services.products.list_archived()}
-
-    restored = client.post(f"/products/{product_id}/restore", follow_redirects=False)
-    assert restored.status_code == 303
-    assert product_id in {row["id"] for row in app_services.products.list_all()}
+    assert "result=deleted" in removed.headers["location"]
+    assert product_id not in {row["id"] for row in app_services.products.list_all()}
+    with pytest.raises(ValueError, match="run not found"):
+        app_services.runs.get(run_id)
 
 
 def test_product_management_is_collapsed_unless_dimensions_are_missing(app_services) -> None:
@@ -573,7 +656,7 @@ def test_confirmed_product_can_create_fixed_15_second_run(app_services) -> None:
     assert run["current_stage"] == "prepare_input"
 
 
-def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> None:
+def test_single_run_removes_and_ignores_character_and_scene_controls(app_services) -> None:
     client = TestClient(create_app(app_services))
     product_id = app_services.create_confirmed_product("Cup", [png()])
 
@@ -589,25 +672,21 @@ def test_single_run_stores_character_and_fixed_scene_snapshots(app_services) -> 
         follow_redirects=False,
     )
 
-    assert 'name="character_prompt"' in page.text
-    assert 'name="character_prompt" list="character-presets"' in page.text
-    assert "人物偏好" in page.text
-    assert "填写内容可能为真人成片兼容性自动调整" in page.text
-    assert "人物 <small>可选，留空由系统自动设计</small>" not in page.text
-    for phrase in (
-        "30至40岁的马来西亚成年女性",
-        "素色端庄头巾",
-        "面容成熟自然",
-        "真人电商广告摄影风格",
-    ):
-        assert phrase in page.text
-    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
-        assert phrase not in page.text
-    assert "穆斯林卡通女性" not in page.text
-    assert 'name="fixed_scene_prompt"' in page.text
+    assert 'name="character_prompt"' not in page.text
+    assert "人物偏好" not in page.text
+    assert 'name="fixed_scene_prompt"' not in page.text
+    assert "固定场景" not in page.text
     run = app_services.runs.get(response.headers["location"].rsplit("/", 1)[-1])
-    assert run["character_prompt"] == "穆斯林卡通女性"
-    assert run["fixed_scene_prompt"] == "明亮客厅"
+    assert run["character_prompt"] == ""
+    assert run["fixed_scene_prompt"] == ""
+    detail = client.get(response.headers["location"])
+    assert detail.status_code == 200
+    assert "本次生成要求" in detail.text
+    assert "突出便携" in detail.text
+    assert "人物偏好" not in detail.text
+    assert "固定场景" not in detail.text
+    assert "穆斯林卡通女性" not in detail.text
+    assert "明亮客厅" not in detail.text
 
 
 def test_prompt_preset_can_be_soft_deleted_from_single_run_page(app_services) -> None:
@@ -659,23 +738,23 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert workspace.status_code == 200
     assert "产品资产库" in workspace.text
     assert 'data-submit-label="正在分析…"' in workspace.text
-    assert "预估 ¥0.08" in workspace.text
+    assert "¥20.00" in workspace.text
     assert "data-confirm-paid" not in workspace.text
     assert "把重复的视频生产" not in workspace.text
     assert new_run.status_code == 200
     assert 'class="cosmic-shell"' in new_run.text
     assert 'class="cosmic-nav"' in new_run.text
     assert "data-product-picker" in new_run.text
-    assert f'src="/products/{product_id}/thumbnail"' in new_run.text
+    assert f'src="/products/{product_id}/thumbnail?v=' in new_run.text
     assert 'placeholder="搜索产品名或 SKU"' in new_run.text
     assert 'data-submit-label="正在生成…"' in new_run.text
     assert "data-confirm-paid" not in new_run.text
-    assert new_run.text.count("预估约 ¥3.83/条") == 1
-    assert "按近期平均用量测算，实际以服务商账单为准" in new_run.text
+    assert new_run.text.count("价格 ¥20.00/条") == 1
+    assert "前端统一展示价格" in new_run.text
     assert "全链路费用拆分" not in new_run.text
     assert "Seedance 2.0 Mini 480P" not in new_run.text
     assert "预算上限" not in new_run.text
-    assert "预估 ¥7.00" not in new_run.text
+    assert "¥3.83" not in new_run.text
     assert runs.status_code == 200
     assert 'class="cosmic-shell"' in runs.text
     assert 'class="cosmic-nav"' in runs.text
@@ -684,14 +763,15 @@ def test_redesigned_dashboard_pages_and_thumbnail_render(app_services) -> None:
     assert 'class="cosmic-shell"' in detail.text
     assert 'class="cosmic-nav"' in detail.text
     assert detail.text.count('class="stage-item') == 10
-    assert detail.text.count("预估约 ¥3.83/条") == 1
-    assert "按近期平均用量测算，实际以服务商账单为准" in detail.text
+    assert detail.text.count("价格 ¥20.00/条") == 1
+    assert "前端统一展示价格" in detail.text
     assert "全链路费用拆分" not in detail.text
     assert "预算上限" not in detail.text
     assert "GPT 文本/视觉 · 预估" not in detail.text
     assert "Seedance 15 秒 · 预估" not in detail.text
     assert thumbnail.status_code == 200
     assert thumbnail.headers["content-type"] == "image/png"
+    assert thumbnail.headers["cache-control"] == "no-store, max-age=0"
     assert app_css.status_code == 200
     assert "color-scheme: light;" in app_css.text
     assert "欧智白色官网界面" in app_css.text

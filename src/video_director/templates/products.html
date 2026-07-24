@@ -6,6 +6,7 @@
 {% set analyzed_products = products | selectattr('analysis_status', 'equalto', 'analyzed') | list %}
 {% set pending_products = (products | length) - (confirmed_products | length) %}
 {% set workspace_mode = request.query_params.get('workspace') == '1' %}
+{% set display_price_cny = 20.0 %}
 {% macro dimension_fields(prefix='', product=none) %}
   {% set profile = product.dimension_profile if product else 'standard' %}
   <div class="dimension-profile-card field-wide" data-dimension-profile>
@@ -212,7 +213,7 @@
 
 {% if selection_mode %}
 <form class="quick-batch-selection-form" method="post" action="/batches/quick/confirm"
-      data-quick-batch-selection data-estimated-cost-per-item="{{ '%.2f' | format(estimated_cost_cny) }}">
+      data-quick-batch-selection data-estimated-cost-per-item="{{ '%.2f' | format(display_price_cny) }}">
 {% endif %}
 <div class="product-grid{% if selection_mode %} product-grid-selection{% endif %}">
 {% for product in products %}
@@ -233,7 +234,7 @@
     {% endif %}
     <div class="product-visual">
       {% if product.image_count %}
-      <img src="/products/{{ product.id }}/thumbnail" alt="{{ product.name }} 产品图" loading="lazy">
+      <img src="/products/{{ product.id }}/thumbnail?v={{ product.updated_at | urlencode }}" alt="{{ product.name }} 产品图" loading="lazy">
       {% else %}
       <span class="mini-empty">缺少图片，请用相同 SKU 重新导入图片 ZIP</span>
       {% endif %}
@@ -271,7 +272,7 @@
               data-running-status="正在分析">
           <button class="button button-secondary" type="submit"{% if not product.dimension_unit %} disabled title="请先填写产品长、宽、高和单位"{% endif %}>
             <svg viewBox="0 0 24 24"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3ZM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/></svg>
-            {{ '重新分析' if product.analysis_json else 'AI 分析' }} · 预估 ¥{{ '%.2f' | format(cost_by_key.product_analysis) }}
+            {{ '重新分析' if product.analysis_json else 'AI 分析' }} · ¥{{ '%.2f' | format(display_price_cny) }}
           </button>
           <span class="submit-status" data-submit-status role="status" aria-live="polite" hidden></span>
         </form>
@@ -281,27 +282,13 @@
       </div>
 
       <details class="analysis-panel"{% if product.analysis_status == 'analyzed' %} open{% endif %}>
-        <summary><span>产品资料与卖点</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-        {% if product.analysis %}
-        <form method="post" action="/products/{{ product.id }}/confirm" class="product-review-form">
-          <div class="review-section"><h4>基本资料</h4>
-            <label class="field"><span>产品名称</span><input name="product_name" value="{{ product.name }}" required></label>
-            <label class="field"><span>产品类别</span><input name="category" value="{{ product.analysis.category }}" required></label>
-            <label class="field field-wide"><span>使用场景/用途（每行一项）</span><textarea name="use_cases" rows="3" required>{{ product.analysis.use_cases | join('\n') }}</textarea></label>
-          </div>
-          <div class="review-section"><h4>外观与识别</h4>
-            <label class="field"><span>外观与结构</span><textarea name="shape_and_structure" rows="4" required>{{ product.analysis.shape_and_structure | join('\n') }}</textarea></label>
-            <label class="field"><span>颜色与材质</span><textarea name="colors_and_materials" rows="4" required>{{ product.analysis.colors_and_materials | join('\n') }}</textarea></label>
-            <label class="field"><span>品牌和可见文字</span><textarea name="brand_text" rows="3">{{ product.analysis.brand_text | join('\n') }}</textarea></label>
-            <label class="field"><span>关键识别特征</span><textarea name="identifying_parts" rows="3" required>{{ product.analysis.identifying_parts | join('\n') }}</textarea></label>
-            <label class="field field-wide"><span>产品外观锁定说明</span><textarea name="appearance_lock" rows="3" minlength="20" required>{{ product.analysis.appearance_lock }}</textarea></label>
-          </div>
-          <div class="review-section"><h4>卖点与限制</h4>
-            <label class="field"><span>允许使用的卖点</span><textarea name="allowed_selling_points" rows="4" required>{{ product.analysis.allowed_selling_points | join('\n') }}</textarea></label>
-            <label class="field"><span>禁止使用的宣称</span><textarea name="forbidden_claims" rows="4">{{ product.analysis.forbidden_claims | join('\n') }}</textarea></label>
-          </div>
-          {{ dimension_fields(product=product) }}
-          <details class="advanced-json"><summary>高级 JSON（仅读）</summary><pre>{{ product.analysis_json }}</pre></details>
+        <summary><span>产品分析 JSON</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+        {% if product.analysis_json %}
+        <form method="post" action="/products/{{ product.id }}/confirm">
+          <label class="field compact">
+            <span>人工核对后可直接编辑（字段和说明已中文化）</span>
+            <textarea class="code-editor" name="analysis_json" rows="18" required>{{ product.analysis_json_display }}</textarea>
+          </label>
           <button class="button button-success" type="submit">
             <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
             保存并确认资料
@@ -321,7 +308,7 @@
         </summary>
         <div class="product-management-content">
           <section class="management-section">
-            <div class="management-section-heading"><strong>产品尺寸</strong><small>尺寸已合并到“产品资料与卖点”中统一保存</small></div>
+            <div class="management-section-heading"><strong>产品尺寸</strong><small>尺寸单独管理，修改后需要重新分析</small></div>
             {% if product.dimension_unit %}<p class="dimension-preview">{{ product.dimension_labels | join(' × ') }} · {{ product.dimension_length }} × {{ product.dimension_width }} × {{ product.dimension_height }} {{ product.dimension_unit }}</p>{% endif %}
             {% if not product.dimension_unit %}<p class="management-warning">填写完整尺寸后才能进行 AI 分析。</p>{% endif %}
           </section>
@@ -339,9 +326,9 @@
           </section>
 
           <footer class="danger-zone">
-            <span><strong>移除产品</strong><small>有历史任务时归档，否则彻底删除</small></span>
-            <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('移除后：有历史任务的产品将归档，无历史记录的产品将彻底删除。是否继续？')">
-              <button class="button button-danger" type="submit">移除产品</button>
+            <span><strong>删除产品</strong><small>产品、图片和关联生成任务将彻底删除</small></span>
+            <form method="post" action="/products/{{ product.id }}/remove" onsubmit="return confirm('产品、图片和所有关联生成任务将被彻底删除，无法恢复。是否继续？')">
+              <button class="button button-danger" type="submit">删除产品</button>
             </form>
           </footer>
         </div>
@@ -362,7 +349,7 @@
   <footer class="quick-batch-selection-bar" aria-label="批量选择操作">
     <div class="selection-cost-copy" aria-live="polite">
       <strong>已选 <span data-selection-count>0</span> 个产品</strong>
-      <span>单条预估 ¥{{ '%.2f' | format(estimated_cost_cny) }} · 总预估 ¥<span data-selection-total>0.00</span></span>
+      <span>单条价格 ¥{{ '%.2f' | format(display_price_cny) }} · 总价 ¥<span data-selection-total>0.00</span></span>
     </div>
     <div class="selection-bar-actions">
       <a class="button button-secondary" href="/products?workspace=1#product-library">取消选择</a>

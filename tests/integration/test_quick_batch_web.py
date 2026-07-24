@@ -44,24 +44,13 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     assert "统一创意偏好" in page.text
     assert "单独创意偏好" in page.text
     assert "每个产品生成数量" in page.text
-    assert "统一人物偏好" in page.text
-    assert "单独人物偏好" in page.text
-    assert "填写内容可能为真人成片兼容性自动调整" in page.text
-    assert 'name="global_character_prompt"' in page.text
-    for phrase in (
-        "30至40岁的马来西亚成年女性",
-        "素色端庄头巾",
-        "面容成熟自然",
-        "真人电商广告摄影风格",
-    ):
-        assert phrase in page.text
-    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
-        assert phrase not in page.text
-    assert "穆斯林卡通女性" not in page.text
-    assert "统一固定场景" in page.text
+    assert "人物偏好" not in page.text
+    assert 'name="global_character_prompt"' not in page.text
+    assert "固定场景" not in page.text
+    assert 'name="global_fixed_scene_prompt"' not in page.text
     assert f'name="variant_count__{product_id}"' in page.text
-    assert f'name="character_prompt__{product_id}"' in page.text
-    assert f'name="fixed_scene_prompt__{product_id}"' in page.text
+    assert f'name="character_prompt__{product_id}"' not in page.text
+    assert f'name="fixed_scene_prompt__{product_id}"' not in page.text
     assert "已选产品 1 个" in page.text
     assert "将生成 1 条视频" in page.text
     assert "预算上限" in page.text
@@ -72,7 +61,8 @@ def test_quick_confirm_get_redirects_and_post_renders_one_page(local_system):
     start_key = re.search(r'name="start_key" value="([^"]+)"', page.text)
     assert start_key is not None
     assert len(start_key.group(1)) >= 32
-    assert f"预计 ¥{services.settings.estimated_run_cost_cny:.2f}" in page.text
+    assert "¥20.00" in page.text
+    assert 'data-cost-per-item="20.0"' in page.text
     assert services.runs.list_recent() == []
 
 
@@ -143,7 +133,7 @@ def test_quick_start_uses_only_exact_selected_override_keys(local_system, monkey
     assert run["status"] == "queued"
 
 
-def test_quick_start_parses_variant_character_and_scene_controls(
+def test_quick_start_ignores_removed_character_and_scene_controls(
     local_system, monkeypatch
 ):
     product_id = local_system.create_confirmed_product()
@@ -188,13 +178,18 @@ def test_quick_start_parses_variant_character_and_scene_controls(
     assert captured_kwargs == {
         "default_variant_count": 2,
         "per_product_variant_counts": {product_id: 3},
-        "global_character_prompt": "统一人物",
-        "global_fixed_scene_prompt": "统一场景",
-        "per_product_character_prompts": {product_id: "单品人物"},
-        "per_product_fixed_scene_prompts": {product_id: "单品场景"},
         "start_key": "new-controls",
     }
-    assert len(services.batches.list_items(response.headers["location"].split("/")[-2])) == 3
+    items = services.batches.list_items(response.headers["location"].split("/")[-2])
+    assert len(items) == 3
+    detail = client.get(f"/runs/{items[0]['run_id']}")
+    assert detail.status_code == 200
+    assert "本次生成要求" in detail.text
+    assert "统一偏好" in detail.text
+    assert "人物偏好" not in detail.text
+    assert "固定场景" not in detail.text
+    assert "单品人物" not in detail.text
+    assert "单品场景" not in detail.text
 
 
 @pytest.mark.parametrize(
@@ -357,7 +352,7 @@ def test_waiting_quick_run_is_rendered_as_pending_active_work(local_system):
     detail_page = client.get(f"/runs/{run_id}")
 
     assert "等待调度" in runs_page.text
-    assert re.search(r"<strong>1</strong><span>正在生成</span>", runs_page.text)
+    assert re.search(r"<strong>0</strong><span>正在生成</span>", runs_page.text)
     assert "等待调度" in detail_page.text
     assert '<meta http-equiv="refresh" content="3">' in detail_page.text
 

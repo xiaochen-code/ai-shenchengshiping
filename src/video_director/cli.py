@@ -20,6 +20,7 @@ def parser() -> argparse.ArgumentParser:
             "doctor",
             "rebuild-index",
             "scheduler-tick",
+            "mcp",
         ),
     )
     value.add_argument(
@@ -61,6 +62,11 @@ def main() -> None:
     if command == "doctor":
         for key, value in doctor(settings).items():
             print(f"{key}: {value}")
+        return
+    if command == "mcp":
+        from video_director.mcp_server import run_stdio
+
+        run_stdio()
         return
 
     services = build_services(settings)

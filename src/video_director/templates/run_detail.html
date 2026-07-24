@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set display_price_cny = 20.0 %}
 {% block title %}任务 {{ run.id[:8] }} · 欧智{% endblock %}
 {% block head %}{% if run.status in ['waiting', 'queued', 'running'] %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
 {% block content %}
@@ -26,6 +27,21 @@
   </dl>
 </section>
 
+<section class="panel generation-inputs-panel">
+  <div class="panel-heading">
+    <div>
+      <span class="panel-icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg></span>
+      <div><h2>本次生成要求</h2><p>创建任务时实际提交给工作流的内容。</p></div>
+    </div>
+  </div>
+  <dl class="generation-inputs-grid">
+    <div>
+      <dt>创意偏好</dt>
+      <dd{% if not run.creative_request %} class="empty-value"{% endif %}>{{ run.creative_request or '未填写，由系统自动设计' }}</dd>
+    </div>
+  </dl>
+</section>
+
 {% if run.status in ['waiting', 'queued', 'running'] %}
 <section class="alert alert-warning run-stop-alert">
   <svg viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/><circle cx="12" cy="12" r="9"/></svg>
@@ -41,9 +57,9 @@
 
 <section class="panel task-cost-panel">
   <div class="cost-breakdown-heading">
-    <div><span>ESTIMATED COST</span><h2>预估约 ¥{{ '%.2f' | format(estimated_cost_cny) }}/条</h2></div>
+    <div><span>PRICE</span><h2>价格 ¥{{ '%.2f' | format(display_price_cny) }}/条</h2></div>
   </div>
-  <p class="cost-disclaimer">按近期平均用量测算，实际以服务商账单为准</p>
+  <p class="cost-disclaimer">前端统一展示价格</p>
 </section>
 
 {% if run.status == 'failed' %}

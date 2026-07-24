@@ -120,10 +120,6 @@ def test_start_expands_product_quantities_into_independent_runs(local_system):
         2,
         default_variant_count=3,
         per_product_variant_counts={},
-        global_character_prompt=" 穆斯林卡通女性 ",
-        global_fixed_scene_prompt=" 明亮客厅 ",
-        per_product_character_prompts={},
-        per_product_fixed_scene_prompts={},
         start_key="three-variants",
     )
 
@@ -147,16 +143,16 @@ def test_start_expands_product_quantities_into_independent_runs(local_system):
         "变体 2/3",
         "变体 3/3",
     ]
-    assert all("保持主要环境" in brief.creative_request for brief in briefs)
-    assert all("子区域、构图、动作和机位" in brief.creative_request for brief in briefs)
+    assert all("前三秒钩子、动作、机位和镜头组织" in brief.creative_request for brief in briefs)
+    assert all("固定场景" not in brief.creative_request for brief in briefs)
     runs = [local_system.services.runs.get(str(item["run_id"])) for item in items]
     assert len({str(item["run_id"]) for item in items}) == 3
     assert [run["status"] for run in runs] == ["waiting", "waiting", "waiting"]
-    assert [run["character_prompt"] for run in runs] == ["穆斯林卡通女性"] * 3
-    assert [run["fixed_scene_prompt"] for run in runs] == ["明亮客厅"] * 3
+    assert [run["character_prompt"] for run in runs] == [""] * 3
+    assert [run["fixed_scene_prompt"] for run in runs] == [""] * 3
 
 
-def test_start_uses_per_product_variant_and_prompt_overrides(local_system):
+def test_start_uses_per_product_variant_overrides(local_system):
     first = local_system.create_confirmed_product()
     second = create_confirmed_product(local_system, sku="SECOND", name="Second")
     service = quick_service(local_system)
@@ -170,26 +166,14 @@ def test_start_uses_per_product_variant_and_prompt_overrides(local_system):
         1,
         default_variant_count=1,
         per_product_variant_counts={second: 2},
-        global_character_prompt="统一人物",
-        global_fixed_scene_prompt="统一场景",
-        per_product_character_prompts={second: " 单品人物 "},
-        per_product_fixed_scene_prompts={second: " 单品场景 "},
         start_key="product-overrides",
     )
 
     items = local_system.services.batches.list_items(batch_id)
     runs = [local_system.services.runs.get(str(item["run_id"])) for item in items]
     assert [item["product_id"] for item in items] == [first, second, second]
-    assert [run["character_prompt"] for run in runs] == [
-        "统一人物",
-        "单品人物",
-        "单品人物",
-    ]
-    assert [run["fixed_scene_prompt"] for run in runs] == [
-        "统一场景",
-        "单品场景",
-        "单品场景",
-    ]
+    assert [run["character_prompt"] for run in runs] == ["", "", ""]
+    assert [run["fixed_scene_prompt"] for run in runs] == ["", "", ""]
 
 
 def test_start_recalculates_budget_and_checks_concurrency(local_system):
@@ -232,7 +216,7 @@ def test_start_rejects_unsupported_budget_profile_without_writes(local_system):
             for table in ("batches", "batch_items", "runs", "stages")
         )
 
-    with pytest.raises(ValueError, match="不满足 5 元预算策略"):
+    with pytest.raises(ValueError, match="不满足支持的预算策略"):
         service.start(
             [product_id],
             "",
@@ -330,11 +314,7 @@ def test_start_same_key_with_changed_request_is_rejected_without_writes(
     "changed",
     [
         {"default_variant_count": 2},
-        {"global_character_prompt": "修改后人物"},
-        {"global_fixed_scene_prompt": "修改后场景"},
         {"per_product_variant_count": 2},
-        {"per_product_character_prompt": "单品人物"},
-        {"per_product_fixed_scene_prompt": "单品场景"},
     ],
 )
 def test_start_same_key_with_changed_variant_control_is_rejected_without_writes(
@@ -346,10 +326,6 @@ def test_start_same_key_with_changed_variant_control_is_rejected_without_writes(
     common = {
         "default_variant_count": 1,
         "per_product_variant_counts": {},
-        "global_character_prompt": "原始人物",
-        "global_fixed_scene_prompt": "原始场景",
-        "per_product_character_prompts": {},
-        "per_product_fixed_scene_prompts": {},
     }
     budget = (
         2 * estimate if changed == {"default_variant_count": 2} else estimate
@@ -373,14 +349,6 @@ def test_start_same_key_with_changed_variant_control_is_rejected_without_writes(
     if "per_product_variant_count" in changed:
         retried["per_product_variant_counts"] = {
             product_id: changed["per_product_variant_count"]
-        }
-    elif "per_product_character_prompt" in changed:
-        retried["per_product_character_prompts"] = {
-            product_id: changed["per_product_character_prompt"]
-        }
-    elif "per_product_fixed_scene_prompt" in changed:
-        retried["per_product_fixed_scene_prompts"] = {
-            product_id: changed["per_product_fixed_scene_prompt"]
         }
     else:
         retried.update(changed)

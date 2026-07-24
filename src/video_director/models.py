@@ -98,7 +98,9 @@ class Storyboard(StoryboardDraft):
             first.end_seconds != second.start_seconds for first, second in zip(ordered, ordered[1:])
         ):
             raise ValueError("shots must be contiguous")
-        product_shots = [shot.number for shot in ordered if "@产品图" in shot.asset_aliases]
+        product_shots = [
+            shot.number for shot in ordered if "@参考产品图" in shot.asset_aliases
+        ]
         if not product_shots or min(product_shots) != 3:
             raise ValueError("product must first appear in shot 3")
         return self
@@ -115,18 +117,11 @@ def normalize_storyboard(draft: StoryboardDraft) -> Storyboard:
     for index, (shot, duration) in enumerate(zip(ordered, durations), 1):
         start = cursor
         end = 15.0 if index == len(ordered) else round(start + duration * duration_scale, 3)
-        has_product = any(
-            alias in {"@产品图", "@参考产品图"} for alias in shot.asset_aliases
-        )
-        aliases = [
-            alias
-            for alias in shot.asset_aliases
-            if alias not in {"@产品图", "@参考产品图"}
-        ]
-        if index >= 3 and has_product:
-            aliases.append("@产品图")
-        if index == 3 and "@产品图" not in aliases:
-            aliases.append("@产品图")
+        aliases = [alias for alias in shot.asset_aliases if alias != "@参考产品图"]
+        if index >= 3 and "@参考产品图" in shot.asset_aliases:
+            aliases.append("@参考产品图")
+        if index == 3 and "@参考产品图" not in aliases:
+            aliases.append("@参考产品图")
         normalized.append(
             Shot(
                 **(

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set display_price_cny = 20.0 %}
 {% block title %}批量生成进度 · 欧智{% endblock %}
 {% block head %}{% if batch.status in ['running', 'paused'] %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
   <article><strong>{{ failed_count }}</strong><span>失败或状态未知</span></article>
 </section>
 <section class="panel batch-result-controls">
-  <div><strong>预估 ¥{{ '%.2f'|format(batch.estimated_total_cost) }}</strong><span>预算上限 ¥{{ '%.2f'|format(batch.budget_limit or 0) }} · 并发 {{ batch.concurrency_limit }}</span></div>
+  <div><strong>单条价格 ¥{{ '%.2f'|format(display_price_cny) }}</strong><span>本批总价 ¥{{ '%.2f'|format((items|length) * display_price_cny) }} · 并发 {{ batch.concurrency_limit }}</span></div>
   <div>{% if batch.status == 'running' %}<form method="post" action="/batches/{{ batch.id }}/pause"><button class="button button-secondary" type="submit">暂停新增任务</button></form>{% elif batch.status == 'paused' and batch.auto_paused_at %}<form method="post" action="/batches/{{ batch.id }}/resume-after-failures"><button class="button button-success" type="submit">检查后继续批次</button></form>{% elif batch.status == 'paused' %}<form method="post" action="/batches/{{ batch.id }}/resume"><button class="button button-success" type="submit">继续并补满队列</button></form>{% endif %}</div>
 </section>
 {% if batch.auto_paused_at %}<section class="panel quick-confirm-errors" role="alert"><h2>连续失败 {{ batch.consecutive_failure_count }} 条，批次已自动暂停</h2><p>{{ batch.auto_pause_reason }}</p>{% for item in recent_failures %}<p><strong>{{ item.source_locator }}</strong> · {{ item.run.current_stage }} · {{ item.generation_error_message or '未知原因' }}</p>{% endfor %}</section>{% endif %}
