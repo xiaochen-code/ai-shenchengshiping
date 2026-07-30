@@ -239,6 +239,7 @@ def local_system(tmp_path: Path, monkeypatch) -> LocalSystem:
         data_dir=tmp_path / "data",
         openai_api_key=SecretStr("x"),
         ark_api_key=SecretStr("y"),
+        seedance_character_asset_id="asset-test-character-1",
         _env_file=None,
     )
     openai = FakeOpenAI()

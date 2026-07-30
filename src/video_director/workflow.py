@@ -327,16 +327,39 @@ class StageHandlers:
         if not snapshot["images"]:
             raise RuntimeError("Seedance product image missing")
         product_image = self.store.resolve(Path(snapshot["images"][0]["path"]))
-        content: list[dict[str, object]] = [
+        try:
+            board_image = self._path(run_id, "board.png")
+        except RuntimeError as error:
+            if str(error) != "artifact missing: board.png":
+                raise
+            raise RuntimeError("Seedance board image missing") from error
+        if board_image is None:
+            raise RuntimeError("Seedance board image missing")
+        references: list[dict[str, object]] = [
             {
-                "type": "text",
-                "text": prompt_text,
+                "type": "image_url",
+                "image_url": {"url": self.settings.seedance_character_asset_uri},
+                "role": "reference_image",
             },
             {
                 "type": "image_url",
                 "image_url": {"url": self._data_url(product_image)},
                 "role": "reference_image",
             },
+            {
+                "type": "image_url",
+                "image_url": {"url": self._data_url(board_image)},
+                "role": "reference_image",
+            },
+        ]
+        if len(references) != self.settings.seedance_reference_image_limit:
+            raise RuntimeError("Seedance reference image count mismatch")
+        content: list[dict[str, object]] = [
+            {
+                "type": "text",
+                "text": prompt_text,
+            },
+            *references,
         ]
         return {
             "content": content,

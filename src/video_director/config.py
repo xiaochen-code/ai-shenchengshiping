@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from pydantic import Field, SecretStr
@@ -30,7 +31,8 @@ class Settings(BaseSettings):
     seedance_model: str = "doubao-seedance-2-0-mini-260615"
     seedance_resolution: str = "480p"
     seedance_duration_seconds: int = Field(default=15, ge=4, le=15)
-    seedance_reference_image_limit: int = Field(default=2, ge=2, le=9)
+    seedance_character_asset_id: str = ""
+    seedance_reference_image_limit: int = Field(default=3, ge=3, le=9)
     final_duration_seconds: int = 15
     max_run_cost_cny: float = Field(default=5.0, gt=0)
     openai_cost_allowance_cny: float = Field(default=0.36, ge=0)
@@ -61,6 +63,15 @@ class Settings(BaseSettings):
         value = cls()
         value.data_dir = value.data_dir.resolve()
         return value
+
+    @property
+    def seedance_character_asset_uri(self) -> str:
+        asset_id = self.seedance_character_asset_id.strip()
+        if not asset_id:
+            raise ValueError("Seedance character asset ID missing")
+        if re.fullmatch(r"asset-[A-Za-z0-9-]+", asset_id) is None:
+            raise ValueError("Seedance character asset ID invalid")
+        return f"asset://{asset_id}"
 
     @property
     def estimated_seedance_cost_cny(self) -> float:
@@ -102,7 +113,7 @@ class Settings(BaseSettings):
                 "label": "视觉画板",
                 "provider": "GPT Image 2 Low",
                 "cost_cny": board,
-                "note": "读取 1 张受限尺寸产品图并生成 1 张画板",
+                "note": "读取 1 张受限尺寸产品图并生成 1 张无人物画板",
             },
             {
                 "key": "storyboard",
@@ -162,7 +173,7 @@ class Settings(BaseSettings):
             and self.openai_vision_image_limit == 1
             and self.openai_image_quality == "low"
             and self.openai_board_use_reference_images
-            and self.seedance_reference_image_limit == 2
+            and self.seedance_reference_image_limit == 3
             and self.openai_cost_allowance_cny >= 0.36
             and self.max_run_cost_cny <= 5.0
         )

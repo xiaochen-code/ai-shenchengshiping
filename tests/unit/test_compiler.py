@@ -94,6 +94,13 @@ def test_storyboard_schema_requires_fixed_total_duration() -> None:
     assert schema["properties"]["total_duration"]["const"] == 15
 
 
+def test_storyboard_schema_does_not_define_global_visual_constraints() -> None:
+    schema = StoryboardDraft.model_json_schema()
+
+    assert "negative_prompt" not in schema["properties"]
+    assert "forbidden_visuals" not in schema["properties"]
+
+
 def test_creative_plan_schema_requires_complete_board_design() -> None:
     required = set(CreativePlan.model_json_schema()["required"])
     assert {
@@ -162,12 +169,18 @@ def test_fixed_rules_are_appended_after_creative_content() -> None:
     assert prompt.endswith("\n".join(FIXED_RULES))
     assert "马来西亚" in prompt and "马来语" in prompt
     assert "禁止生成字幕" in prompt
-    assert "画板已转为下述文字分镜" in prompt
-    assert "唯一输入参考图为@产品图" in prompt
-    assert "人物、服装、场景、光影和镜头连续性按文字执行" in prompt
-    assert "素材:@产品图" in prompt
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in prompt
+    assert "@图片2为产品原图" in prompt
+    assert "@图片3为不含人物的8镜头视觉画板" in prompt
+    assert "唯一输入参考图为@产品图" not in prompt
+    assert "按上述文字分镜保持人物、场景和镜头连续性" in prompt
+    assert "素材:@图片3" in prompt
+    assert "素材:@图片3,@图片2" in prompt
     assert "允许卖点：easy to carry" in prompt
     assert "产品尺寸与比例：人物手持时保持约25厘米长度的真实比例" in prompt
+    assert "【负面提示词】" not in prompt
+    assert "【禁止出现画面】" not in prompt
+    assert "禁用宣称：leakproof" in prompt
     assert "@参考产品图" not in prompt
     assert "真人中景、侧面、肩后、半身裁切和手部操作" in prompt
     assert "禁止眼睛、五官或正脸大特写" in prompt
@@ -192,19 +205,23 @@ def test_board_prompt_contains_required_chinese_modules() -> None:
         ),
     )
     for phrase in (
+        "一张完整的16:9电影级画板",
         "产品尺寸与比例",
         "项目标题栏",
         "主角设定",
         "场景与美术设计",
-        "8个分镜画面",
+        "正好8个镜头",
+        "镜头1、镜头2、镜头3、镜头4、镜头5、镜头6、镜头7、镜头8",
+        "主角设定只能作为文字信息卡出现",
+        "不得出现任何人物、脸部、五官、身体、手、手臂、腿部、皮肤",
         "信息卡片区",
         "镜头1和镜头2不得出现产品",
-        "镜头3首次出现产品",
+        "镜头3首次展示目标产品",
         "所有说明文字使用中文",
         "人物对白使用马来西亚马来语",
     ):
         assert phrase in prompt
-    assert "真人写实商业广告人物设定" in prompt
+    assert "真人写实商业广告人物设定" not in prompt
     assert "卡通人物参考图" not in prompt
     assert "动画风格" not in prompt
 
@@ -231,7 +248,9 @@ def test_final_protagonist_and_scene_are_explicit_in_board_and_video_prompts() -
     assert "【主角设定】佩戴端庄头巾的成年女性，真人电商广告摄影风格" in board
     assert "【固定人物】" not in board
     assert "【固定场景】明亮客厅" in board
-    assert "人物设定：佩戴端庄头巾的成年女性" in video
+    assert "人物设定：佩戴端庄头巾的成年女性" not in video
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in video
+    assert "全片唯一人物参考" in video
     assert "固定场景：明亮客厅" in video
 
 
@@ -256,16 +275,24 @@ def test_downstream_compilers_reject_missing_final_protagonist(value: str) -> No
 def test_prompt_module_contains_complete_workflow_instructions() -> None:
     assert util.find_spec("video_director.prompts") is not None
     prompts = import_module("video_director.prompts")
+    original_intro = (
+        "你是专业广告导演和分镜师。根据上传的视觉画板及结构化创意方案，"
+        "生成一条无限接近真实拍摄的 15 秒马来西亚 TikTok 产品种草视频连续分镜。"
+    )
     assert "不要生成图片" in prompts.CREATIVE_PLAN_INSTRUCTIONS
     assert "只返回结构化创意方案" in prompts.CREATIVE_PLAN_INSTRUCTIONS
     assert "目标国家是马来西亚" in prompts.CREATIVE_PLAN_INSTRUCTIONS
     assert "更换使用场景线" in prompts.CREATIVE_PLAN_INSTRUCTIONS
+    assert prompts.STORYBOARD_INSTRUCTIONS.startswith(original_intro)
     assert "8个连续镜头" in prompts.STORYBOARD_INSTRUCTIONS
     assert "镜头1和镜头2" in prompts.STORYBOARD_INSTRUCTIONS
     assert "@画板" in prompts.STORYBOARD_INSTRUCTIONS
     assert "@产品图" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "negative_prompt" not in prompts.STORYBOARD_INSTRUCTIONS
+    assert "forbidden_visuals" not in prompts.STORYBOARD_INSTRUCTIONS
+    assert "各自最多 120 个字符" not in prompts.STORYBOARD_INSTRUCTIONS
     assert "无限接近真实拍摄" in prompts.STORYBOARD_INSTRUCTIONS
-    assert "1900 字符以内" in prompts.STORYBOARD_INSTRUCTIONS
+    assert "便于系统编译成 1900 字符以内" in prompts.STORYBOARD_INSTRUCTIONS
 
 
 def test_seedance_prompt_is_detailed_and_within_1900_characters() -> None:
@@ -292,9 +319,21 @@ def test_seedance_prompt_is_detailed_and_within_1900_characters() -> None:
     assert "镜头3首次出现目标产品" in prompt
     assert "@画板" not in prompt
     assert "按上述文字分镜保持人物、场景和镜头连续性" in prompt
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in prompt
+    assert "@图片2为产品原图" in prompt
+    assert "@图片3为不含人物的8镜头视觉画板" in prompt
+    assert "全片唯一人物参考" in prompt
+    assert "不得创建、替换或混合其他人物" in prompt
+    assert "人物只使用@图片1" in prompt
+    assert "按@图片3中的镜头1至镜头8顺序生成" in prompt
+    assert "不得出现画板网格、栏目、镜头标签或说明文字" in prompt
+    assert "素材:@图片3" in prompt
+    assert "素材:@图片3,@图片2" in prompt
+    assert "唯一输入参考图为@产品图" not in prompt
+    assert "人物设定：" not in prompt
 
 
-def test_automatic_final_protagonist_is_injected_into_video_prompt() -> None:
+def test_approved_character_asset_overrides_generated_protagonist() -> None:
     product = ProductAnalysis(
         dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
         scale_constraints=["保持真实比例"],
@@ -309,11 +348,12 @@ def test_automatic_final_protagonist_is_injected_into_video_prompt() -> None:
         valid_storyboard(), product, "", protagonist="young commuter"
     )
 
-    assert "人物设定：young commuter" in prompt
-    assert "穆斯林" not in prompt
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in prompt
+    assert "全片唯一人物参考" in prompt
+    assert "young commuter" not in prompt
 
 
-def test_selected_live_action_character_survives_prompt_compaction() -> None:
+def test_approved_character_asset_survives_prompt_compaction() -> None:
     product = ProductAnalysis(
         dimensions={"length": 25, "width": 8, "height": 10, "unit": "cm"},
         scale_constraints=["保持真实比例"],
@@ -335,10 +375,9 @@ def test_selected_live_action_character_survives_prompt_compaction() -> None:
         protagonist=character,
     )
 
-    for phrase in ("成年女性", "头巾", "面容成熟自然", "真人", "电商广告摄影"):
-        assert phrase in prompt
-    for phrase in ("未成年人", "幼态", "名人", "虚构", "禁止卡通"):
-        assert phrase not in prompt
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in prompt
+    assert "全片唯一人物参考" in prompt
+    assert "30至40岁的马来西亚成年女性" not in prompt
     assert len(prompt) <= 1900
 
 
@@ -385,8 +424,19 @@ def test_seedance_prompt_compacts_verbose_real_world_storyboard() -> None:
 
     assert len(prompt) <= 1900
     assert all(f"镜头{number}" in prompt for number in range(1, 9))
-    for phrase in ("画板已转为下述文字分镜", "唯一输入参考图为@产品图"):
+    for phrase in (
+        "@图片1为已审核入库的唯一虚拟成年人物参考",
+        "@图片2为产品原图",
+        "@图片3为不含人物的8镜头视觉画板",
+        "全片唯一人物参考",
+    ):
         assert phrase in prompt
+    assert "素材:@图片3" in prompt
+    assert "素材:@图片3,@图片2" in prompt
+    assert "【负面提示词】" not in prompt
+    assert "【禁止出现画面】" not in prompt
+    assert len(prompt) <= 1900
+    assert "唯一输入参考图为@产品图" not in prompt
     assert prompt.endswith("\n".join(FIXED_RULES))
 
 
