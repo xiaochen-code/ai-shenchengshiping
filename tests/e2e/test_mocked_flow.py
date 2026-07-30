@@ -19,21 +19,31 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     assert local_system.artifacts.latest(run_id, "final.mp4") is not None
     creative_call = local_system.openai.structured_calls[0]
     storyboard_call = local_system.openai.structured_calls[1]
+    original_intro = (
+        "你是专业广告导演和分镜师。根据上传的视觉画板及结构化创意方案，"
+        "生成一条无限接近真实拍摄的 15 秒马来西亚 TikTok 产品种草视频连续分镜。"
+    )
     assert "不要生成图片" in creative_call[1]
     assert "更换使用场景线" in creative_call[1]
+    assert storyboard_call[1].startswith(original_intro)
     assert "8个连续镜头" in storyboard_call[1]
     assert "镜头1和镜头2" in storyboard_call[1]
+    assert "negative_prompt" not in storyboard_call[1]
+    assert "forbidden_visuals" not in storyboard_call[1]
     assert len(local_system.openai.board_image_paths) == 1
     assert '"allowed_selling_points":["easy to carry"]' in creative_call[2]
 
     storyboard_row = local_system.artifacts.latest(run_id, "storyboard.json")
     storyboard_path = local_system.services.store.resolve(Path(storyboard_row["relative_path"]))
-    assert len(json.loads(storyboard_path.read_text())["shots"]) == 8
+    storyboard_json = json.loads(storyboard_path.read_text())
+    assert len(storyboard_json["shots"]) == 8
     prompt_row = local_system.artifacts.latest(run_id, "seedance-prompt.txt")
     prompt_path = local_system.services.store.resolve(Path(prompt_row["relative_path"]))
     seedance_prompt = prompt_path.read_text()
     assert len(seedance_prompt) <= 1900
     assert "easy to carry" in seedance_prompt
+    assert "【负面提示词】" not in seedance_prompt
+    assert "【禁止出现画面】" not in seedance_prompt
     board_prompt_row = local_system.artifacts.latest(run_id, "board-prompt.txt")
     board_prompt_path = local_system.services.store.resolve(
         Path(board_prompt_row["relative_path"])
@@ -43,8 +53,22 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
     assert local_system.seedance_request["duration"] == 15
     assert local_system.seedance_request["resolution"] == "480p"
     content = local_system.seedance_request["content"]
-    assert [item["type"] for item in content] == ["text", "image_url"]
+    assert [item["type"] for item in content] == [
+        "text",
+        "image_url",
+        "image_url",
+        "image_url",
+    ]
+    assert local_system.seedance_request["generate_audio"] is True
+    seedance_text = next(item["text"] for item in content if item["type"] == "text")
+    assert "【负面提示词】" not in seedance_text
+    assert "【禁止出现画面】" not in seedance_text
+    assert len(seedance_text) <= 1900
+    assert len(local_system.openai.structured_calls) == 2
+    assert content[1]["image_url"]["url"] == "asset://asset-test-character-1"
     assert content[1]["role"] == "reference_image"
+    assert content[2]["role"] == "reference_image"
+    assert content[3]["role"] == "reference_image"
     board_row = local_system.artifacts.latest(run_id, "board.png")
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
     snapshot_row = local_system.artifacts.latest(run_id, "input-snapshot.json")
@@ -56,11 +80,11 @@ def test_offline_flow_reaches_completed_once(local_system) -> None:
         url = item["image_url"]["url"]
         return base64.b64decode(url.split(",", 1)[1])
 
-    assert decode_data_url(content[1]) == product_path.read_bytes()
-    assert board_path.read_bytes() != product_path.read_bytes()
+    assert decode_data_url(content[2]) == product_path.read_bytes()
+    assert decode_data_url(content[3]) == board_path.read_bytes()
 
 
-def test_seedance_submission_does_not_send_the_generated_board(local_system) -> None:
+def test_seedance_submission_requires_the_generated_board(local_system) -> None:
     product_id = local_system.create_confirmed_product()
     run_id = local_system.create_run(product_id)
     handlers = local_system.services.worker.handlers
@@ -78,10 +102,31 @@ def test_seedance_submission_does_not_send_the_generated_board(local_system) -> 
     board_path = local_system.services.store.resolve(Path(board_row["relative_path"]))
     board_path.unlink()
 
-    handlers["submit_seedance"](run_id)
+    with pytest.raises(RuntimeError, match="Seedance board image missing"):
+        handlers["submit_seedance"](run_id)
 
-    assert local_system.seedance_create_calls == 1
-    assert len(local_system.seedance_request["content"]) == 2
+    assert local_system.seedance_create_calls == 0
+
+
+def test_seedance_submission_requires_a_character_asset(local_system) -> None:
+    local_system.services.settings.seedance_character_asset_id = ""
+    product_id = local_system.create_confirmed_product()
+    run_id = local_system.create_run(product_id)
+    handlers = local_system.services.worker.handlers
+    for stage in (
+        "prepare_input",
+        "generate_creative_plan",
+        "compile_board_prompt",
+        "generate_board",
+        "generate_storyboard",
+        "compile_seedance_prompt",
+    ):
+        handlers[stage](run_id)
+
+    with pytest.raises(ValueError, match="Seedance character asset ID missing"):
+        handlers["submit_seedance"](run_id)
+
+    assert local_system.seedance_create_calls == 0
 
 
 def test_sensitive_output_fails_without_resubmitting(local_system) -> None:
@@ -153,7 +198,12 @@ def test_character_preference_stays_soft_without_safety_rewrite(
     assert raw_character not in board_text
     assert raw_character not in seedance_text
     assert "【主角设定】young Malaysian commuter" in board_text
-    assert "人物设定：young Malaysian commuter" in seedance_text
+    assert "主角设定只能作为文字信息卡出现" in board_text
+    assert "不得出现任何人物、脸部、五官、身体、手、手臂、腿部、皮肤" in board_text
+    assert "人物设定：young Malaysian commuter" not in seedance_text
+    assert "@图片1为已审核入库的唯一虚拟成年人物参考" in seedance_text
+    assert "@图片3为不含人物的8镜头视觉画板" in seedance_text
+    assert "全片唯一人物参考" in seedance_text
     assert "真人中景、侧面、肩后、半身裁切和手部操作" in seedance_text
     assert "禁止眼睛、五官或正脸大特写" in seedance_text
     assert "【固定场景】明亮客厅" in board_text

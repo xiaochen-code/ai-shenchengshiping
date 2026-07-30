@@ -48,6 +48,7 @@ def test_default_profile_uses_recent_average_and_stays_below_five_yuan(
     low_cost = settings(tmp_path)
     low_cost.assert_budget_profile()
     assert low_cost.openai_board_use_reference_images is True
+    assert low_cost.seedance_reference_image_limit == 3
     assert low_cost.max_run_cost_cny == 5.0
     assert low_cost.openai_cost_allowance_cny == 0.36
     assert low_cost.estimated_seedance_cost_cny == 3.47
@@ -73,6 +74,48 @@ def test_default_profile_uses_recent_average_and_stays_below_five_yuan(
     )
     with pytest.raises(ValueError, match="不满足 5 元预算策略"):
         expensive.assert_budget_profile()
+
+
+def test_seedance_character_asset_uri_is_normalized(tmp_path: Path) -> None:
+    value = Settings(
+        data_dir=tmp_path,
+        openai_api_key=SecretStr("openai"),
+        ark_api_key=SecretStr("ark"),
+        seedance_character_asset_id=" asset-20260730142706-n85wc ",
+        _env_file=None,
+    )
+
+    assert value.seedance_character_asset_uri == (
+        "asset://asset-20260730142706-n85wc"
+    )
+
+
+@pytest.mark.parametrize(
+    ("asset_id", "message"),
+    [
+        ("", "Seedance character asset ID missing"),
+        ("group-20260730142706-628p9", "Seedance character asset ID invalid"),
+        (
+            "asset://asset-20260730142706-n85wc",
+            "Seedance character asset ID invalid",
+        ),
+    ],
+)
+def test_seedance_character_asset_uri_rejects_invalid_values(
+    tmp_path: Path,
+    asset_id: str,
+    message: str,
+) -> None:
+    value = Settings(
+        data_dir=tmp_path,
+        openai_api_key=SecretStr("openai"),
+        ark_api_key=SecretStr("ark"),
+        seedance_character_asset_id=asset_id,
+        _env_file=None,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        _ = value.seedance_character_asset_uri
 
 
 def test_storage_hashes_and_blocks_path_escape(tmp_path: Path) -> None:
